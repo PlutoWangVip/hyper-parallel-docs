@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" font-family="Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title>假设示例：整批与分块的缓冲容量对比</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#486077"/></marker></defs>
+<rect width="960" height="430" fill="white"/>
+<text x="26" y="40" font-size="26" fill="#162F47" font-weight="700" text-anchor="start">分块能缩小哪些缓冲？</text>
+<text x="26" y="72" font-size="18" fill="#486077" font-weight="400" text-anchor="start">单卡估算（MiB）。假设 8192 个 token 分 32 块，隐藏宽度 7168，每卡词表大小 32768。</text>
+<rect x="623" y="21" width="22" height="19" rx="3" fill="#8CA9CC" stroke="none" stroke-width="1.5"/>
+<text x="655" y="38" font-size="18" fill="#162F47" font-weight="500" text-anchor="start">整批</text>
+<rect x="763" y="21" width="22" height="19" rx="3" fill="#006E63" stroke="none" stroke-width="1.5"/>
+<text x="795" y="38" font-size="18" fill="#162F47" font-weight="500" text-anchor="start">分块</text>
+<path d="M235 101V317" fill="none" stroke="#DFE7EE" stroke-width="2.3" stroke-linejoin="round"/>
+<text x="235" y="341" font-size="16" fill="#486077" font-weight="400" text-anchor="middle">0</text>
+<path d="M384 101V317" fill="none" stroke="#DFE7EE" stroke-width="2.3" stroke-linejoin="round"/>
+<text x="384" y="341" font-size="16" fill="#486077" font-weight="400" text-anchor="middle">256</text>
+<path d="M533 101V317" fill="none" stroke="#DFE7EE" stroke-width="2.3" stroke-linejoin="round"/>
+<text x="533" y="341" font-size="16" fill="#486077" font-weight="400" text-anchor="middle">512</text>
+<path d="M682 101V317" fill="none" stroke="#DFE7EE" stroke-width="2.3" stroke-linejoin="round"/>
+<text x="682" y="341" font-size="16" fill="#486077" font-weight="400" text-anchor="middle">768</text>
+<path d="M831 101V317" fill="none" stroke="#DFE7EE" stroke-width="2.3" stroke-linejoin="round"/>
+<text x="831" y="341" font-size="16" fill="#486077" font-weight="400" text-anchor="middle">1024</text>
+<text x="25" y="155" font-size="18" fill="#162F47" font-weight="600" text-anchor="start">FP32 分数缓冲</text>
+<rect x="235" y="112" width="596" height="28" rx="3" fill="#8CA9CC" stroke="none" stroke-width="1.5"/>
+<text x="844" y="133" font-size="20" fill="#162F47" font-weight="700" text-anchor="start">1024</text>
+<rect x="235" y="152" width="18.625" height="28" rx="3" fill="#006E63" stroke="none" stroke-width="1.5"/>
+<text x="266.625" y="173" font-size="20" fill="#006E63" font-weight="700" text-anchor="start">32</text>
+<text x="25" y="265" font-size="18" fill="#162F47" font-weight="600" text-anchor="start">FP32 权重梯度累加区</text>
+<rect x="235" y="222" width="521.5" height="28" rx="3" fill="#8CA9CC" stroke="none" stroke-width="1.5"/>
+<text x="769.5" y="243" font-size="20" fill="#162F47" font-weight="700" text-anchor="start">896</text>
+<rect x="235" y="262" width="521.5" height="28" rx="3" fill="#006E63" stroke="none" stroke-width="1.5"/>
+<text x="769.5" y="283" font-size="20" fill="#006E63" font-weight="700" text-anchor="start">896</text>
+<rect x="26" y="363" width="908" height="47" rx="9" fill="#F0F4F8" stroke="none" stroke-width="1.5"/>
+<text x="480" y="394" font-size="18" fill="#162F47" font-weight="500" text-anchor="middle">单份分数缓冲缩至 1/32，权重梯度累加区大小不变。整步峰值取决于哪些张量同时存活。</text>
+</svg>

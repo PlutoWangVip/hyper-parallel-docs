@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 413" width="960" height="413" font-family="Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title>训练器与 MegaLMHead 的前反向边界</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#486077"/></marker></defs>
+<rect width="960" height="413" fill="white"/>
+<text x="26" y="40" font-size="26" fill="#162F47" font-weight="700" text-anchor="start">训练器与 MegaLMHead 如何分工</text>
+<text x="26" y="72" font-size="18" fill="#486077" font-weight="400" text-anchor="start">沿上排从左向右看前向计算，再沿下排从右向左看梯度回传。</text>
+<rect x="231" y="97" width="498" height="257" rx="15" fill="#F6FAFE" stroke="#A5BED9" stroke-width="1.5"/>
+<text x="480" y="128" font-size="20" fill="#215A9D" font-weight="700" text-anchor="middle">MegaLMHead 组件</text>
+<rect x="23" y="147" width="177" height="77" rx="9" fill="#F0F4F8" stroke="none" stroke-width="1.5"/>
+<text x="111.5" y="180.5" font-size="20" fill="#162F47" font-weight="700" text-anchor="middle">模型输入</text>
+<text x="111.5" y="207.5" font-size="17" fill="#162F47" font-weight="400" text-anchor="middle">隐藏状态、标签</text>
+<rect x="254" y="147" width="192" height="77" rx="9" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="350" y="180.5" font-size="20" fill="#215A9D" font-weight="700" text-anchor="middle">分块输出投影</text>
+<text x="350" y="207.5" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">复用模型权重</text>
+<rect x="512" y="147" width="194" height="77" rx="9" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="609" y="180.5" font-size="20" fill="#215A9D" font-weight="700" text-anchor="middle">词表并行 CE</text>
+<text x="609" y="207.5" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">合并各卡统计量</text>
+<rect x="759" y="147" width="178" height="77" rx="9" fill="#F0F4F8" stroke="none" stroke-width="1.5"/>
+<text x="848" y="180.5" font-size="20" fill="#162F47" font-weight="700" text-anchor="middle">逐 token 损失</text>
+<text x="848" y="207.5" font-size="17" fill="#162F47" font-weight="400" text-anchor="middle">训练器汇总</text>
+<path d="M200 185 L253 185" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M446 185 L511 185" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M706 185 L758 185" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M848 224 L848 257" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="759" y="258" width="178" height="77" rx="9" fill="#F0F4F8" stroke="none" stroke-width="1.5"/>
+<text x="848" y="291.5" font-size="20" fill="#162F47" font-weight="700" text-anchor="middle">上游梯度</text>
+<text x="848" y="318.5" font-size="17" fill="#162F47" font-weight="400" text-anchor="middle">训练器传入</text>
+<rect x="512" y="258" width="194" height="77" rx="9" fill="#DDF5EE" stroke="none" stroke-width="1.5"/>
+<text x="609" y="291.5" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">重算当前块</text>
+<text x="609" y="318.5" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">生成分数梯度</text>
+<rect x="254" y="258" width="192" height="77" rx="9" fill="#DDF5EE" stroke="none" stroke-width="1.5"/>
+<text x="350" y="291.5" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">计算两类梯度</text>
+<text x="350" y="318.5" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">跨卡汇总输入梯度</text>
+<rect x="23" y="258" width="177" height="77" rx="9" fill="#F0F4F8" stroke="none" stroke-width="1.5"/>
+<text x="111.5" y="291.5" font-size="20" fill="#162F47" font-weight="700" text-anchor="middle">梯度回传</text>
+<text x="111.5" y="318.5" font-size="17" fill="#162F47" font-weight="400" text-anchor="middle">输入、权重</text>
+<path d="M759 296 L707 296" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M512 296 L447 296" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M254 296 L201 296" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="480" y="389" font-size="19" fill="#162F47" font-weight="600" text-anchor="middle">完整 logits 和 dlogits 不传给训练器，分块缓冲在组件内复用。</text>
+</svg>

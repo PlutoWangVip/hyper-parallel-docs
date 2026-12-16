@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 483" width="960" height="483" font-family="Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
+<title>前向分块与两次整批归约</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#486077"/></marker></defs>
+<rect width="960" height="483" fill="white"/>
+<text x="26" y="40" font-size="26" fill="#162F47" font-weight="700" text-anchor="start">前向计算在哪里等待跨卡结果？</text>
+<text x="26" y="72" font-size="18" fill="#486077" font-weight="400" text-anchor="start">每卡先处理全部分块。跨卡只归约逐行统计量，每次只保留当前块的分数。</text>
+<rect x="24" y="96" width="912" height="162" rx="14" fill="#F4F8FE" stroke="#A5BED9" stroke-width="1.5"/>
+<text x="46" y="127" font-size="20" fill="#215A9D" font-weight="700" text-anchor="start">前向 megakernel</text>
+<text x="909" y="127" font-size="18" fill="#215A9D" font-weight="500" text-anchor="end">一次启动，设备内处理 N 块</text>
+<rect x="45" y="145" width="186" height="86" rx="9" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="138" y="183" font-size="20" fill="#215A9D" font-weight="700" text-anchor="middle">AIC 投影</text>
+<text x="138" y="210" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">当前块 [c, Vp]</text>
+<rect x="276" y="145" width="238" height="86" rx="9" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="395" y="183" font-size="20" fill="#215A9D" font-weight="700" text-anchor="middle">AIV 逐行计算</text>
+<text x="395" y="210" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">最大值、目标分数、指数和</text>
+<rect x="558" y="145" width="353" height="86" rx="9" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
+<text x="734.5" y="183" font-size="20" fill="#215A9D" font-weight="700" text-anchor="middle">保留三条本地统计向量</text>
+<text x="734.5" y="210" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">每条长度为 T，分块缓冲依次复用</text>
+<path d="M231 188 L275 188" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M514 188 L557 188" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M735 231 V280 H115 V330" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="411" y="311" font-size="18" fill="#486077" font-weight="400" text-anchor="middle">全部块完成后，按以下依赖顺序提交</text>
+<rect x="23" y="331" width="185" height="85" rx="9" fill="#FFF0DA" stroke="none" stroke-width="1.5"/>
+<text x="115.5" y="368.5" font-size="20" fill="#995014" font-weight="700" text-anchor="middle">HCCL MAX</text>
+<text x="115.5" y="395.5" font-size="17" fill="#995014" font-weight="400" text-anchor="middle">全局最大值 m</text>
+<rect x="247" y="331" width="222" height="85" rx="9" fill="#F0F4F8" stroke="none" stroke-width="1.5"/>
+<text x="358" y="368.5" font-size="20" fill="#162F47" font-weight="700" text-anchor="middle">重标定与打包</text>
+<text x="358" y="395.5" font-size="17" fill="#162F47" font-weight="400" text-anchor="middle">统一指数基准 [2, T]</text>
+<rect x="508" y="331" width="194" height="85" rx="9" fill="#FFF0DA" stroke="none" stroke-width="1.5"/>
+<text x="605" y="368.5" font-size="20" fill="#995014" font-weight="700" text-anchor="middle">HCCL SUM</text>
+<text x="605" y="395.5" font-size="17" fill="#995014" font-weight="400" text-anchor="middle">指数和与目标分数</text>
+<rect x="741" y="331" width="196" height="85" rx="9" fill="#F0F4F8" stroke="none" stroke-width="1.5"/>
+<text x="839" y="368.5" font-size="20" fill="#162F47" font-weight="700" text-anchor="middle">逐行计算损失</text>
+<text x="839" y="395.5" font-size="17" fill="#162F47" font-weight="400" text-anchor="middle">逐 token 损失</text>
+<path d="M208 373 L246 373" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M469 373 L507 373" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M702 373 L740 373" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="480" y="458" font-size="19" fill="#162F47" font-weight="600" text-anchor="middle">跨卡归约共两次。保存全局最大值 m 和指数和 s，供反向恢复概率。</text>
+</svg>
