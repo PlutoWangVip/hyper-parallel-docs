@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MegaLMHead 融合算子方案设计</title>
+<style>
+:root{--ink:#152e45;--muted:#53687c;--line:#d8e3ed;--sea:#006c63;--blue:#185591;--paper:#fff;--pale:#f3f7fa;--top:60px}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.85 "Segoe UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;-webkit-font-smoothing:antialiased}
+header{position:sticky;top:0;z-index:5;background:#102e48;color:white}
+.bar,.layout{max-width:1310px;padding:0 4vw;margin:auto;display:flex}
+.bar{height:var(--top);align-items:center;gap:16px}
+.brand{font-size:18px;font-weight:650;letter-spacing:.15px}
+.mark{display:inline-flex;gap:3px;align-items:end;margin-right:10px;vertical-align:-2px}
+.mark i{display:block;width:5px;height:13px;background:#6be0cb;border-radius:1px}.mark i:nth-child(2){height:20px}.mark i:nth-child(3){height:16px}
+.bar small{border-left:1px solid #66849c;padding-left:16px;color:#d9e5ef;font-size:14px}
+button{font:inherit;cursor:pointer;color:inherit}
+.actions{display:flex;gap:8px;margin-left:auto}.tool{background:none;border:1px solid #678399;padding:3px 14px;border-radius:6px;font-size:14px}.tool:hover{background:#2b4961}
+#menu{display:none}
+.layout{gap:clamp(36px,4vw,67px)}
+nav{flex:0 0 260px;position:sticky;align-self:flex-start;top:var(--top);padding:40px 0 32px;max-height:calc(100vh - var(--top));overflow:auto}
+nav strong{font-size:13px;color:var(--muted);font-weight:600;display:block;margin:0 0 13px 12px;letter-spacing:2px}
+nav a{line-height:1.55;display:block;padding:7px 9px 7px 12px;font-size:14px;border-left:2px solid transparent;border-radius:0 5px 5px 0;font-weight:600;color:var(--ink);text-decoration:none}
+nav a.l3{padding-left:23px;color:var(--muted);font-size:13.5px;font-weight:400}
+nav a.l2{margin-top:9px}nav a:hover{background:var(--pale)}
+nav a[aria-current]{color:var(--sea);border-left-color:var(--sea);background:#e6f6f2;font-weight:600}
+main{flex:1;min-width:0;padding:40px 0 70px;max-width:920px}
+h1,h2,h3{scroll-margin-top:calc(var(--top) + 20px);line-height:1.4;text-wrap:balance}
+h1{margin:0 0 20px;font-size:clamp(29px,3vw,39px);letter-spacing:-.5px}
+h2{font-size:26px;border-top:1px solid var(--line);margin:45px 0 14px;padding-top:26px}
+h3{font-size:20px;margin:32px 0 12px;color:#174669}
+p,ul{margin:12px 0 17px}li{margin-bottom:10px}ul{padding-left:1.4em}
+main a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+h1+p{font-size:17px;line-height:1.9}
+h1+p strong,main>p>strong:first-child{color:var(--sea)}
+.grid{margin:18px 0 23px;overflow:auto;border:1px solid var(--line);border-radius:9px}
+table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.75;text-align:left;min-width:560px}
+th,td{padding:11px 15px;vertical-align:top;overflow-wrap:anywhere}
+th{background:#e9f1f8;color:#173d60;font-weight:650;white-space:nowrap}
+td{border-top:1px solid var(--line)}
+tbody tr:nth-child(even){background:#f8fafc}
+td:first-child{font-weight:600;min-width:116px;width:20%}
+table:has(th:nth-child(4)) td:first-child{width:26%}
+table:has(th:nth-child(4)) td:nth-child(2),table:has(th:nth-child(4)) td:nth-child(3){white-space:nowrap}
+.grid:first-of-type td:first-child{color:#1a527a;white-space:nowrap}
+code{font: .93em/1.65 Consolas,monospace;background:#eef3f8;padding:2px 4px;border-radius:4px;overflow-wrap:anywhere}
+pre{overflow:auto;background:#112f48;color:#eef8ff;border-radius:9px;padding:17px 20px;line-height:1.8}pre code{font-size:14px;background:none;padding:0;color:inherit}
+figure{margin:25px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.zoom{display:block;position:relative;width:100%;border:0;background:white;padding:0;cursor:zoom-in}
+img{width:100%;height:auto;display:block}
+dialog{padding:0;max-width:96vw;max-height:95vh;border:0;border-radius:10px;overflow:auto}
+dialog::backdrop{background:#06182fbc}
+dialog img{width:min(1350px,94vw);min-width:800px}
+dialog button{position:sticky;top:0;left:0;display:block;width:100%;border:0;background:var(--ink);color:white;text-align:right;padding:7px 18px;font-size:14px}
+footer{margin-top:34px;border-top:1px solid var(--line);padding-top:16px;font-size:14px;color:var(--muted);display:flex;justify-content:space-between}
+@media(max-width:960px){.layout{display:block}#menu{display:inline-block}nav{display:none;position:fixed;inset:var(--top) 0 auto;background:#fff;padding:15px 5vw;z-index:4;box-shadow:0 20px 30px #102e4820}nav.open{display:block}main{margin:auto;padding-top:28px}}
+@media(max-width:620px){body{font-size:15px}.bar small{display:none}.brand{font-size:16px}.tool{padding:3px 9px}.bar{gap:3px}h1{font-size:26px;word-break:keep-all;text-wrap:wrap}.grid:has(th:nth-child(2)):not(:has(th:nth-child(3))) table{min-width:0;width:100%}.grid:has(th:nth-child(2)):not(:has(th:nth-child(3))) td:first-child{min-width:0;width:30%;white-space:normal}.grid:has(th:nth-child(3))::before{content:'左右滑动查看完整表格';display:block;color:var(--muted);padding:5px 10px;font-size:12px}h2{font-size:22px}h3{font-size:18px}h1+p{font-size:16px}.grid{border-radius:6px}th,td{padding:9px 11px}table{font-size:14px}figure{margin:17px 0}.layout,.bar{padding:0 5vw}}
+@page{size:A4;margin:17mm}
+@media print{header,nav,footer,dialog{display:none!important}.layout,main{display:block;margin:0;padding:0;max-width:none}body{color:#000;font-size:10.5pt;line-height:1.56}h1{font-size:22pt}h1+p{font-size:11pt}h2,h3{break-after:avoid;margin:18pt 0 8pt;padding:0;border:0}h2{font-size:16pt}h3{font-size:13pt}.grid{overflow:visible;border-radius:0}table{font-size:9pt;line-height:1.5;min-width:0}th,td{padding:5pt}figure,pre,tr{break-inside:avoid}figure{margin:10pt auto;max-width:94%}pre{white-space:pre-wrap;color:#111;background:#f3f6f9}pre code{font-size:9pt}thead{display:table-header-group}}
+</style>
+</head>
+<body>
+<header><div class="bar"><span class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>HyperMulticore</span><small>算子设计文档</small><div class="actions"><button id="menu" class="tool" aria-expanded="false" aria-controls="toc">目录</button><button class="tool" onclick="window.print()">打印</button></div></div></header>
+<div class="layout">
+<nav id="toc" aria-label="文档目录"><strong>文档目录</strong><a class="l1" href="#overview">设计概览</a><a class="l2" href="#section-1">1. 融合范围</a><a class="l3" href="#section-1-1">1.1 模型与组件的接口</a><a class="l3" href="#section-1-2">1.2 前向 megakernel 与词表并行 CE</a><a class="l3" href="#section-1-3">1.3 反向 megakernel 与梯度归约</a><a class="l3" href="#section-1-4">1.4 分块缓冲的复用条件</a><a class="l2" href="#section-2">2. 预期收益来源</a><a class="l3" href="#section-2-1">2.1 分块如何影响显存峰值</a><a class="l3" href="#section-2-2">2.2 分块数量与 kernel 启动次数</a><a class="l3" href="#section-2-3">2.3 哪些成本可能抵消收益</a><a class="l2" href="#section-3">3. HyperMulticore 支持与开发缺口</a><a class="l3" href="#section-3-1">3.1 已有能力如何复用</a><a class="l3" href="#section-3-2">3.2 哪些问题会影响落地</a><a class="l2" href="#section-4">4. 评审与验收依据</a></nav>
+<main><h1 id="overview">MegaLMHead 融合算子方案设计</h1>
+<p><strong>设计目标</strong>　降低长序列、大词表训练时输出层的单卡显存峰值，同时控制整步耗时。模型只需要逐 token 损失时，MegaLMHead 在组件内分块生成和消费分数（logits）及其梯度（dlogits），避免将完整分数保留到反向。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th scope="col">评审重点</th>
+<th scope="col">方案结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. 融合范围</td>
+<td>统一处理无偏置输出投影、词表并行交叉熵（CE）及梯度计算。每个 rank 前向、反向各启动一次 megakernel，跨卡归约独立提交</td>
+</tr>
+<tr>
+<td>2. 预期收益</td>
+<td>分块降低临时存储，NPU 侧任务调度减少独立 kernel 启动，整批归约控制通信次数。主要代价是反向重算投影和权重梯度累加</td>
+</tr>
+<tr>
+<td>3. 框架支持</td>
+<td>HyperMulticore 可复用任务编排与运行时调度、算子接入和通信机制。需补齐专用计算任务、缓冲复用和整批归约逻辑</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>实现状态</strong>　框架源码基线为 <code>2ebbd58</code>。文中用于比较的 PyTorch 原型按块调用集合通信，本分支仅提供设计文档与配图。下文描述原生融合设计，示例参数为假设值，收益尚未在目标 NPU 上验证。</p>
+<p><strong>执行术语</strong>　沿用<a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/docs/architecture.md">系统架构</a>的定义。主机侧编排任务（task）并生成执行配置。一次 megakernel 启动后，NPU 侧运行时通过任务执行者（worker）调度和执行多个 task。AIC（矩阵计算核）和 AIV（向量计算核）是执行计算的硬件资源。一次启动可以使用多个计算核。</p>
+<h2 id="section-1">1. 融合范围</h2>
+<p><strong>组件接收隐藏状态、输出层权重和对齐后的标签，返回逐 token 损失。</strong> 反向接收上游梯度，向模型返回输入梯度与本地权重梯度。训练器继续负责标签移位、损失汇总和参数更新。</p>
+<figure><button type="button" aria-label="放大图 1" class="zoom"><img width="960" height="413" alt="训练器传入隐藏状态和标签，组件按块计算损失并回传输入和权重梯度" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NjAgNDEzIiB3aWR0aD0iOTYwIiBoZWlnaHQ9IjQxMyIgZm9udC1mYW1pbHk9Ik1pY3Jvc29mdCBZYUhlaSwgTm90byBTYW5zIENKSyBTQywgQXJpYWwsIHNhbnMtc2VyaWYiPgo8dGl0bGU+6K6t57uD5Zmo5LiOIE1lZ2FMTUhlYWQg55qE5YmN5Y+N5ZCR6L6555WMPC90aXRsZT4KPGRlZnM+PG1hcmtlciBpZD0iYXJyb3ciIHZpZXdCb3g9IjAgMCAxMCAxMCIgcmVmWD0iOSIgcmVmWT0iNSIgbWFya2VyV2lkdGg9IjYiIG1hcmtlckhlaWdodD0iNiIgb3JpZW50PSJhdXRvIj48cGF0aCBkPSJNMCAwTDEwIDVMMCAxMFoiIGZpbGw9IiM0ODYwNzciLz48L21hcmtlcj48L2RlZnM+CjxyZWN0IHdpZHRoPSI5NjAiIGhlaWdodD0iNDEzIiBmaWxsPSJ3aGl0ZSIvPgo8dGV4dCB4PSIyNiIgeT0iNDAiIGZvbnQtc2l6ZT0iMjYiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+6K6t57uD5Zmo5LiOIE1lZ2FMTUhlYWQg5aaC5L2V5YiG5belPC90ZXh0Pgo8dGV4dCB4PSIyNiIgeT0iNzIiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5rK/5LiK5o6S5LuO5bem5ZCR5Y+z55yL5YmN5ZCR6K6h566X77yM5YaN5rK/5LiL5o6S5LuO5Y+z5ZCR5bem55yL5qKv5bqm5Zue5Lyg44CCPC90ZXh0Pgo8cmVjdCB4PSIyMzEiIHk9Ijk3IiB3aWR0aD0iNDk4IiBoZWlnaHQ9IjI1NyIgcng9IjE1IiBmaWxsPSIjRjZGQUZFIiBzdHJva2U9IiNBNUJFRDkiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjQ4MCIgeT0iMTI4IiBmb250LXNpemU9IjIwIiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5NZWdhTE1IZWFkIOe7hOS7tjwvdGV4dD4KPHJlY3QgeD0iMjMiIHk9IjE0NyIgd2lkdGg9IjE3NyIgaGVpZ2h0PSI3NyIgcng9IjkiIGZpbGw9IiNGMEY0RjgiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMTExLjUiIHk9IjE4MC41IiBmb250LXNpemU9IjIwIiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7mqKHlnovovpPlhaU8L3RleHQ+Cjx0ZXh0IHg9IjExMS41IiB5PSIyMDcuNSIgZm9udC1zaXplPSIxNyIgZmlsbD0iIzE2MkY0NyIgZm9udC13ZWlnaHQ9IjQwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+6ZqQ6JeP54q25oCB44CB5qCH562+PC90ZXh0Pgo8cmVjdCB4PSIyNTQiIHk9IjE0NyIgd2lkdGg9IjE5MiIgaGVpZ2h0PSI3NyIgcng9IjkiIGZpbGw9IiNFQUYyRkYiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMzUwIiB5PSIxODAuNSIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzIxNUE5RCIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5YiG5Z2X6L6T5Ye65oqV5b2xPC90ZXh0Pgo8dGV4dCB4PSIzNTAiIHk9IjIwNy41IiBmb250LXNpemU9IjE3IiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7lpI3nlKjmqKHlnovmnYPph408L3RleHQ+CjxyZWN0IHg9IjUxMiIgeT0iMTQ3IiB3aWR0aD0iMTk0IiBoZWlnaHQ9Ijc3IiByeD0iOSIgZmlsbD0iI0VBRjJGRiIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI2MDkiIHk9IjE4MC41IiBmb250LXNpemU9IjIwIiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7or43ooajlubbooYwgQ0U8L3RleHQ+Cjx0ZXh0IHg9IjYwOSIgeT0iMjA3LjUiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMyMTVBOUQiIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuWQiOW5tuWQhOWNoee7n+iuoemHjzwvdGV4dD4KPHJlY3QgeD0iNzU5IiB5PSIxNDciIHdpZHRoPSIxNzgiIGhlaWdodD0iNzciIHJ4PSI5IiBmaWxsPSIjRjBGNEY4IiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9Ijg0OCIgeT0iMTgwLjUiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPumAkCB0b2tlbiDmjZ/lpLE8L3RleHQ+Cjx0ZXh0IHg9Ijg0OCIgeT0iMjA3LjUiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuiuree7g+WZqOaxh+aAuzwvdGV4dD4KPHBhdGggZD0iTTIwMCAxODUgTDI1MyAxODUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ4NjA3NyIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIG1hcmtlci1lbmQ9InVybCgjYXJyb3cpIi8+CjxwYXRoIGQ9Ik00NDYgMTg1IEw1MTEgMTg1IiBmaWxsPSJub25lIiBzdHJva2U9IiM0ODYwNzciIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBtYXJrZXItZW5kPSJ1cmwoI2Fycm93KSIvPgo8cGF0aCBkPSJNNzA2IDE4NSBMNzU4IDE4NSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDg2MDc3IiBzdHJva2Utd2lkdGg9IjIuMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgbWFya2VyLWVuZD0idXJsKCNhcnJvdykiLz4KPHBhdGggZD0iTTg0OCAyMjQgTDg0OCAyNTciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ4NjA3NyIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIG1hcmtlci1lbmQ9InVybCgjYXJyb3cpIi8+CjxyZWN0IHg9Ijc1OSIgeT0iMjU4IiB3aWR0aD0iMTc4IiBoZWlnaHQ9Ijc3IiByeD0iOSIgZmlsbD0iI0YwRjRGOCIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI4NDgiIHk9IjI5MS41IiBmb250LXNpemU9IjIwIiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7kuIrmuLjmoq/luqY8L3RleHQ+Cjx0ZXh0IHg9Ijg0OCIgeT0iMzE4LjUiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuiuree7g+WZqOS8oOWFpTwvdGV4dD4KPHJlY3QgeD0iNTEyIiB5PSIyNTgiIHdpZHRoPSIxOTQiIGhlaWdodD0iNzciIHJ4PSI5IiBmaWxsPSIjRERGNUVFIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjYwOSIgeT0iMjkxLjUiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IiMwMDZFNjMiIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPumHjeeul+W9k+WJjeWdlzwvdGV4dD4KPHRleHQgeD0iNjA5IiB5PSIzMTguNSIgZm9udC1zaXplPSIxNyIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjQwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+55Sf5oiQ5YiG5pWw5qKv5bqmPC90ZXh0Pgo8cmVjdCB4PSIyNTQiIHk9IjI1OCIgd2lkdGg9IjE5MiIgaGVpZ2h0PSI3NyIgcng9IjkiIGZpbGw9IiNEREY1RUUiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMzUwIiB5PSIyOTEuNSIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+6K6h566X5Lik57G75qKv5bqmPC90ZXh0Pgo8dGV4dCB4PSIzNTAiIHk9IjMxOC41IiBmb250LXNpemU9IjE3IiBmaWxsPSIjMDA2RTYzIiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7ot6jljaHmsYfmgLvovpPlhaXmoq/luqY8L3RleHQ+CjxyZWN0IHg9IjIzIiB5PSIyNTgiIHdpZHRoPSIxNzciIGhlaWdodD0iNzciIHJ4PSI5IiBmaWxsPSIjRjBGNEY4IiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjExMS41IiB5PSIyOTEuNSIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzE2MkY0NyIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5qKv5bqm5Zue5LygPC90ZXh0Pgo8dGV4dCB4PSIxMTEuNSIgeT0iMzE4LjUiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPui+k+WFpeOAgeadg+mHjTwvdGV4dD4KPHBhdGggZD0iTTc1OSAyOTYgTDcwNyAyOTYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ4NjA3NyIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIG1hcmtlci1lbmQ9InVybCgjYXJyb3cpIi8+CjxwYXRoIGQ9Ik01MTIgMjk2IEw0NDcgMjk2IiBmaWxsPSJub25lIiBzdHJva2U9IiM0ODYwNzciIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBtYXJrZXItZW5kPSJ1cmwoI2Fycm93KSIvPgo8cGF0aCBkPSJNMjU0IDI5NiBMMjAxIDI5NiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDg2MDc3IiBzdHJva2Utd2lkdGg9IjIuMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgbWFya2VyLWVuZD0idXJsKCNhcnJvdykiLz4KPHRleHQgeD0iNDgwIiB5PSIzODkiIGZvbnQtc2l6ZT0iMTkiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI2MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuWujOaVtCBsb2dpdHMg5ZKMIGRsb2dpdHMg5LiN5Lyg57uZ6K6t57uD5Zmo77yM5YiG5Z2X57yT5Yay5Zyo57uE5Lu25YaF5aSN55So44CCPC90ZXh0Pgo8L3N2Zz4K"></button></figure>
+<h3 id="section-1-1">1.1 模型与组件的接口</h3>
+<p>组件复用模型已有的无偏置输出层权重。原生设计覆盖 BF16 训练和一阶梯度。推理、蒸馏等需要完整 logits 的调用保留原路径。</p>
+<p>设 T 为展平后的 token 数，H 为隐藏宽度，V 为全局词表大小，P 为词表组内卡数。各卡按组内 rank 连续等分词表，Vp = V / P。每块最多 C 行，共 N = ceil(T / C) 块。最后一块按实际行数处理。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th scope="col">张量</th>
+<th scope="col">每卡形状与类型</th>
+<th scope="col">归属与约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>隐藏状态 X</td>
+<td><code>[..., H]</code>，BF16</td>
+<td>组内每卡持有相同 token，计算时展平为 [T,H]</td>
+</tr>
+<tr>
+<td>输出权重 Wᵣ</td>
+<td><code>[Vp,H]</code>，BF16</td>
+<td>沿用模型的 Parameter。共享 embedding 时保持同一参数身份、分片和优化器注册</td>
+</tr>
+<tr>
+<td>标签 y</td>
+<td><code>[...]</code>，INT64</td>
+<td>使用全局 ID，默认忽略 −100。其余标签落在 [0,V)</td>
+</tr>
+<tr>
+<td>损失 L 与上游梯度 g</td>
+<td><code>[...]</code>，FP32</td>
+<td>组内相同。训练器不重复汇总各卡相同的 loss</td>
+</tr>
+<tr>
+<td>输入梯度 dX</td>
+<td>与 X 同形同类型</td>
+<td>组件在词表组内汇总一次，模型侧不再重复归约</td>
+</tr>
+<tr>
+<td>权重梯度 dWᵣ</td>
+<td>与 Wᵣ 同形同类型</td>
+<td>在本卡跨 token 块累加。数据并行同步和优化器更新由训练器处理</td>
+</tr>
+</tbody>
+</table></div>
+<p>组内所有 rank 使用相同的块长、标签、求导条件和通信顺序。遇到非等分词表、填充词表、标签平滑或非复制输入布局时，模型在进入集合通信前统一选择原路径。单卡省去跨卡归约。空输入全组一致返回空损失，按需生成零梯度。</p>
+<h3 id="section-1-2">1.2 前向 megakernel 与词表并行 CE</h3>
+<p><strong>一次前向 megakernel 执行覆盖全部 N 块。</strong> 对于每一块，AIC 执行投影，AIV 对分数做逐行统计。每块完成后只保留本地最大值、指数和与目标分数。</p>
+<figure><button type="button" aria-label="放大图 2" class="zoom"><img width="960" height="483" alt="前向 megakernel 完成全部分块的投影和行统计，随后独立提交 MAX、指数和重标定、SUM 和逐行损失计算" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NjAgNDgzIiB3aWR0aD0iOTYwIiBoZWlnaHQ9IjQ4MyIgZm9udC1mYW1pbHk9Ik1pY3Jvc29mdCBZYUhlaSwgTm90byBTYW5zIENKSyBTQywgQXJpYWwsIHNhbnMtc2VyaWYiPgo8dGl0bGU+5YmN5ZCR5YiG5Z2X5LiO5Lik5qyh5pW05om55b2S57qmPC90aXRsZT4KPGRlZnM+PG1hcmtlciBpZD0iYXJyb3ciIHZpZXdCb3g9IjAgMCAxMCAxMCIgcmVmWD0iOSIgcmVmWT0iNSIgbWFya2VyV2lkdGg9IjYiIG1hcmtlckhlaWdodD0iNiIgb3JpZW50PSJhdXRvIj48cGF0aCBkPSJNMCAwTDEwIDVMMCAxMFoiIGZpbGw9IiM0ODYwNzciLz48L21hcmtlcj48L2RlZnM+CjxyZWN0IHdpZHRoPSI5NjAiIGhlaWdodD0iNDgzIiBmaWxsPSJ3aGl0ZSIvPgo8dGV4dCB4PSIyNiIgeT0iNDAiIGZvbnQtc2l6ZT0iMjYiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5YmN5ZCR6K6h566X5Zyo5ZOq6YeM562J5b6F6Leo5Y2h57uT5p6c77yfPC90ZXh0Pgo8dGV4dCB4PSIyNiIgeT0iNzIiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5q+P5Y2h5YWI5aSE55CG5YWo6YOo5YiG5Z2X44CC6Leo5Y2h5Y+q5b2S57qm6YCQ6KGM57uf6K6h6YeP77yM5q+P5qyh5Y+q5L+d55WZ5b2T5YmN5Z2X55qE5YiG5pWw44CCPC90ZXh0Pgo8cmVjdCB4PSIyNCIgeT0iOTYiIHdpZHRoPSI5MTIiIGhlaWdodD0iMTYyIiByeD0iMTQiIGZpbGw9IiNGNEY4RkUiIHN0cm9rZT0iI0E1QkVEOSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iNDYiIHk9IjEyNyIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzIxNUE5RCIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9InN0YXJ0Ij7liY3lkJEgbWVnYWtlcm5lbDwvdGV4dD4KPHRleHQgeD0iOTA5IiB5PSIxMjciIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiMyMTVBOUQiIGZvbnQtd2VpZ2h0PSI1MDAiIHRleHQtYW5jaG9yPSJlbmQiPuS4gOasoeWQr+WKqO+8jOiuvuWkh+WGheWkhOeQhiBOIOWdlzwvdGV4dD4KPHJlY3QgeD0iNDUiIHk9IjE0NSIgd2lkdGg9IjE4NiIgaGVpZ2h0PSI4NiIgcng9IjkiIGZpbGw9IiNFQUYyRkYiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMTM4IiB5PSIxODMiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IiMyMTVBOUQiIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPkFJQyDmipXlvbE8L3RleHQ+Cjx0ZXh0IHg9IjEzOCIgeT0iMjEwIiBmb250LXNpemU9IjE3IiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7lvZPliY3lnZcgW2MsIFZwXTwvdGV4dD4KPHJlY3QgeD0iMjc2IiB5PSIxNDUiIHdpZHRoPSIyMzgiIGhlaWdodD0iODYiIHJ4PSI5IiBmaWxsPSIjRUFGMkZGIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjM5NSIgeT0iMTgzIiBmb250LXNpemU9IjIwIiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5BSVYg6YCQ6KGM6K6h566XPC90ZXh0Pgo8dGV4dCB4PSIzOTUiIHk9IjIxMCIgZm9udC1zaXplPSIxNyIgZmlsbD0iIzIxNUE5RCIgZm9udC13ZWlnaHQ9IjQwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5pyA5aSn5YC844CB55uu5qCH5YiG5pWw44CB5oyH5pWw5ZKMPC90ZXh0Pgo8cmVjdCB4PSI1NTgiIHk9IjE0NSIgd2lkdGg9IjM1MyIgaGVpZ2h0PSI4NiIgcng9IjkiIGZpbGw9IiNFQUYyRkYiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iNzM0LjUiIHk9IjE4MyIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzIxNUE5RCIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5L+d55WZ5LiJ5p2h5pys5Zyw57uf6K6h5ZCR6YePPC90ZXh0Pgo8dGV4dCB4PSI3MzQuNSIgeT0iMjEwIiBmb250LXNpemU9IjE3IiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7mr4/mnaHplb/luqbkuLogVO+8jOWIhuWdl+e8k+WGsuS+neasoeWkjeeUqDwvdGV4dD4KPHBhdGggZD0iTTIzMSAxODggTDI3NSAxODgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ4NjA3NyIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIG1hcmtlci1lbmQ9InVybCgjYXJyb3cpIi8+CjxwYXRoIGQ9Ik01MTQgMTg4IEw1NTcgMTg4IiBmaWxsPSJub25lIiBzdHJva2U9IiM0ODYwNzciIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBtYXJrZXItZW5kPSJ1cmwoI2Fycm93KSIvPgo8cGF0aCBkPSJNNzM1IDIzMSBWMjgwIEgxMTUgVjMzMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDg2MDc3IiBzdHJva2Utd2lkdGg9IjIuMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgbWFya2VyLWVuZD0idXJsKCNhcnJvdykiLz4KPHRleHQgeD0iNDExIiB5PSIzMTEiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuWFqOmDqOWdl+WujOaIkOWQju+8jOaMieS7peS4i+S+nei1lumhuuW6j+aPkOS6pDwvdGV4dD4KPHJlY3QgeD0iMjMiIHk9IjMzMSIgd2lkdGg9IjE4NSIgaGVpZ2h0PSI4NSIgcng9IjkiIGZpbGw9IiNGRkYwREEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMTE1LjUiIHk9IjM2OC41IiBmb250LXNpemU9IjIwIiBmaWxsPSIjOTk1MDE0IiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5IQ0NMIE1BWDwvdGV4dD4KPHRleHQgeD0iMTE1LjUiIHk9IjM5NS41IiBmb250LXNpemU9IjE3IiBmaWxsPSIjOTk1MDE0IiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7lhajlsYDmnIDlpKflgLwgbTwvdGV4dD4KPHJlY3QgeD0iMjQ3IiB5PSIzMzEiIHdpZHRoPSIyMjIiIGhlaWdodD0iODUiIHJ4PSI5IiBmaWxsPSIjRjBGNEY4IiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjM1OCIgeT0iMzY4LjUiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPumHjeagh+WumuS4juaJk+WMhTwvdGV4dD4KPHRleHQgeD0iMzU4IiB5PSIzOTUuNSIgZm9udC1zaXplPSIxNyIgZmlsbD0iIzE2MkY0NyIgZm9udC13ZWlnaHQ9IjQwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+57uf5LiA5oyH5pWw5Z+65YeGIFsyLCBUXTwvdGV4dD4KPHJlY3QgeD0iNTA4IiB5PSIzMzEiIHdpZHRoPSIxOTQiIGhlaWdodD0iODUiIHJ4PSI5IiBmaWxsPSIjRkZGMERBIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjYwNSIgeT0iMzY4LjUiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IiM5OTUwMTQiIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPkhDQ0wgU1VNPC90ZXh0Pgo8dGV4dCB4PSI2MDUiIHk9IjM5NS41IiBmb250LXNpemU9IjE3IiBmaWxsPSIjOTk1MDE0IiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7mjIfmlbDlkozkuI7nm67moIfliIbmlbA8L3RleHQ+CjxyZWN0IHg9Ijc0MSIgeT0iMzMxIiB3aWR0aD0iMTk2IiBoZWlnaHQ9Ijg1IiByeD0iOSIgZmlsbD0iI0YwRjRGOCIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI4MzkiIHk9IjM2OC41IiBmb250LXNpemU9IjIwIiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7pgJDooYzorqHnrpfmjZ/lpLE8L3RleHQ+Cjx0ZXh0IHg9IjgzOSIgeT0iMzk1LjUiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPumAkCB0b2tlbiDmjZ/lpLE8L3RleHQ+CjxwYXRoIGQ9Ik0yMDggMzczIEwyNDYgMzczIiBmaWxsPSJub25lIiBzdHJva2U9IiM0ODYwNzciIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBtYXJrZXItZW5kPSJ1cmwoI2Fycm93KSIvPgo8cGF0aCBkPSJNNDY5IDM3MyBMNTA3IDM3MyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDg2MDc3IiBzdHJva2Utd2lkdGg9IjIuMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgbWFya2VyLWVuZD0idXJsKCNhcnJvdykiLz4KPHBhdGggZD0iTTcwMiAzNzMgTDc0MCAzNzMiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ4NjA3NyIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIG1hcmtlci1lbmQ9InVybCgjYXJyb3cpIi8+Cjx0ZXh0IHg9IjQ4MCIgeT0iNDU4IiBmb250LXNpemU9IjE5IiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNjAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7ot6jljaHlvZLnuqblhbHkuKTmrKHjgILkv53lrZjlhajlsYDmnIDlpKflgLwgbSDlkozmjIfmlbDlkowgc++8jOS+m+WPjeWQkeaBouWkjeamgueOh+OAgjwvdGV4dD4KPC9zdmc+Cg=="></button></figure>
+<p>下式中 r 表示组内 rank，b 表示当前 token 块，c 为当前块的实际行数。</p>
+<pre><code class="language-text">分块投影        Zᵣ = X[b] @ Wᵣᵀ
+本地最大值      mᵣ[b] = row_max(Zᵣ)
+本地目标分数    tᵣ[b] = 目标列对应的原始分数，目标不在本地词表分片或标签被忽略时填零
+本地指数和      sᵣ[b] = row_sum(exp(Zᵣ − mᵣ[b, None]))
+</code></pre>
+<p>投影输出按 BF16 舍入，行统计使用 FP32。若使用原地指数运算，必须先读出目标分数。目标列的本地索引为 <code>y − r × Vp</code>，仅在当前分片拥有该标签时读取。所有块处理完后，三条本地向量各有 T 个元素。</p>
+<p><strong>前向 megakernel 之外独立提交的操作</strong></p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th scope="col">顺序</th>
+<th scope="col">操作</th>
+<th scope="col">输入与输出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>HCCL MAX</td>
+<td>对 [T] 的 mᵣ 求全局最大值 m，同时保留本地 mᵣ</td>
+</tr>
+<tr>
+<td>2</td>
+<td>指数和重标定与统计量打包</td>
+<td>计算 aᵣ = sᵣ × exp(mᵣ − m)。只有拥有有效标签的 rank 写入 uᵣ = tᵣ − m，其他位置填零</td>
+</tr>
+<tr>
+<td>3</td>
+<td>HCCL SUM</td>
+<td>将 aᵣ、uᵣ 组成 [2,T] 一次求和，得到全局指数和 s 与平移后的目标分数 u</td>
+</tr>
+<tr>
+<td>4</td>
+<td>逐行损失计算</td>
+<td>L = log(s) − u，忽略行置零，恢复标签形状</td>
+</tr>
+</tbody>
+</table></div>
+<p>重标定的依据是 <code>exp(z − mᵣ) × exp(mᵣ − m) = exp(z − m)</code>。因此可以在得到全局最大值之前释放当前块的 logits。反向只需保存 X、Wᵣ、y 的引用，以及每行的全局 m、s。</p>
+<h3 id="section-1-3">1.3 反向 megakernel 与梯度归约</h3>
+<p><strong>收到上游梯度 g 后，一次反向 megakernel 执行覆盖全部 N 块。</strong> 以相同权重和投影精度重算当前块，复用全局统计量恢复本地概率。目标列减 1 只在标签所属 rank 执行，无需物化 one-hot 张量。</p>
+<pre><code class="language-text">重算投影        Zᵣ = X[b] @ Wᵣᵀ
+恢复概率        pᵣ = exp(Zᵣ − m[b, None]) / s[b, None]
+分数梯度        dZᵣ = (pᵣ − 本地目标指示值) × g[b, None]，忽略行置零
+输入梯度分量    dXᵣ[b] = dZᵣ @ Wᵣ
+本地权重梯度    dWᵣ += dZᵣᵀ @ X[b]
+</code></pre>
+<p>概率和 dZ 使用 FP32 计算，dZ 转为 BF16 供两路矩阵计算使用。dWᵣ 用 FP32 按块有序累加，最后转回 BF16。dXᵣ 分块写回 BF16，反向 megakernel 之后，在同一执行流上提交一次 HCCL AllReduce SUM，汇总词表组内各 rank 的整批输入梯度分量 [T,H]。如果只求 dW，跳过 dX 和该次通信。如果只求 dX，则省去 dW 累加区。</p>
+<h3 id="section-1-4">1.4 分块缓冲的复用条件</h3>
+<figure><button type="button" aria-label="放大图 3" class="zoom"><img width="960" height="508" alt="dZ 分别供输入梯度计算和权重梯度累加使用，两路读取完成后才允许下一块复用" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NjAgNTA4IiB3aWR0aD0iOTYwIiBoZWlnaHQ9IjUwOCIgZm9udC1mYW1pbHk9Ik1pY3Jvc29mdCBZYUhlaSwgTm90byBTYW5zIENKSyBTQywgQXJpYWwsIHNhbnMtc2VyaWYiPgo8dGl0bGU+5Y+N5ZCR5Y+M5YiG5pSv5LiO5YiG5Z2X57yT5Yay5aSN55So5p2h5Lu2PC90aXRsZT4KPGRlZnM+PG1hcmtlciBpZD0iYXJyb3ciIHZpZXdCb3g9IjAgMCAxMCAxMCIgcmVmWD0iOSIgcmVmWT0iNSIgbWFya2VyV2lkdGg9IjYiIG1hcmtlckhlaWdodD0iNiIgb3JpZW50PSJhdXRvIj48cGF0aCBkPSJNMCAwTDEwIDVMMCAxMFoiIGZpbGw9IiM0ODYwNzciLz48L21hcmtlcj48L2RlZnM+CjxyZWN0IHdpZHRoPSI5NjAiIGhlaWdodD0iNTA4IiBmaWxsPSJ3aGl0ZSIvPgo8dGV4dCB4PSIyNiIgeT0iNDAiIGZvbnQtc2l6ZT0iMjYiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5Y+N5ZCR6K6h566X5L2V5pe25Y+v5Lul6KaG55uWIGRa77yfPC90ZXh0Pgo8dGV4dCB4PSIyNiIgeT0iNzIiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5ZCM5pe25rGC6L6T5YWl5qKv5bqm5LiO5p2D6YeN5qKv5bqm5pe277yM5Lik5p2h5YiG5pSv6YO96K+75a6M5b2T5YmN5Z2X55qEIGRa77yM5LiL5LiA5Z2X5omN5Y+v5aSN55So57yT5Yay44CCPC90ZXh0Pgo8cmVjdCB4PSIyNCIgeT0iOTQiIHdpZHRoPSI5MTIiIGhlaWdodD0iMjcxIiByeD0iMTQiIGZpbGw9IiNGM0ZCRjkiIHN0cm9rZT0iIzkyQ0RDMSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iNDYiIHk9IjEyNiIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9InN0YXJ0Ij7lj43lkJEgbWVnYWtlcm5lbDwvdGV4dD4KPHRleHQgeD0iOTA5IiB5PSIxMjYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiMwMDZFNjMiIGZvbnQtd2VpZ2h0PSI1MDAiIHRleHQtYW5jaG9yPSJlbmQiPuWdl+WGheaVsOaNruS+nei1luekuuaEjzwvdGV4dD4KPHJlY3QgeD0iNDUiIHk9IjE5NCIgd2lkdGg9IjE2MCIgaGVpZ2h0PSI4NiIgcng9IjkiIGZpbGw9IiNEREY1RUUiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMTI1IiB5PSIyMzIiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IiMwMDZFNjMiIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPumHjeeul+aKleW9sTwvdGV4dD4KPHRleHQgeD0iMTI1IiB5PSIyNTkiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMwMDZFNjMiIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuivu+WPliBYIOWSjCBXPC90ZXh0Pgo8cmVjdCB4PSIyMzkiIHk9IjE5NCIgd2lkdGg9IjE4NSIgaGVpZ2h0PSI4NiIgcng9IjkiIGZpbGw9IiNEREY1RUUiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMzMxLjUiIHk9IjIzMiIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+55Sf5oiQIGRaPC90ZXh0Pgo8dGV4dCB4PSIzMzEuNSIgeT0iMjU5IiBmb250LXNpemU9IjE3IiBmaWxsPSIjMDA2RTYzIiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7kvb/nlKggbeOAgXMg5ZKMIGc8L3RleHQ+CjxwYXRoIGQ9Ik0yMDUgMjM3IEwyMzggMjM3IiBmaWxsPSJub25lIiBzdHJva2U9IiM0ODYwNzciIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBtYXJrZXItZW5kPSJ1cmwoI2Fycm93KSIvPgo8cGF0aCBkPSJNNDI0IDIzNyBINDQ4IFYxODQgSDQ3OSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDg2MDc3IiBzdHJva2Utd2lkdGg9IjIuMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgbWFya2VyLWVuZD0idXJsKCNhcnJvdykiLz4KPHBhdGggZD0iTTQ0OCAyMzcgVjI5NSBINDc5IiBmaWxsPSJub25lIiBzdHJva2U9IiM0ODYwNzciIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBtYXJrZXItZW5kPSJ1cmwoI2Fycm93KSIvPgo8cmVjdCB4PSI0ODAiIHk9IjE0NCIgd2lkdGg9IjIxMSIgaGVpZ2h0PSI4MCIgcng9IjkiIGZpbGw9IiNEREY1RUUiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iNTg1LjUiIHk9IjE3OSIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+6K6h566XIGRYIOWIhuWdlzwvdGV4dD4KPHRleHQgeD0iNTg1LjUiIHk9IjIwNiIgZm9udC1zaXplPSIxNyIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjQwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5YaZ5YWl5a+55bqUIHRva2VuIOihjDwvdGV4dD4KPHJlY3QgeD0iNDgwIiB5PSIyNTUiIHdpZHRoPSIyMTEiIGhlaWdodD0iODAiIHJ4PSI5IiBmaWxsPSIjRERGNUVFIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjU4NS41IiB5PSIyOTAiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IiMwMDZFNjMiIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPue0r+WKoOacrOWcsCBkVzwvdGV4dD4KPHRleHQgeD0iNTg1LjUiIHk9IjMxNyIgZm9udC1zaXplPSIxNyIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjQwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5oyJ5Z2X5pyJ5bqP57Sv5YqgPC90ZXh0Pgo8cGF0aCBkPSJNNjkxIDE4NCBINzE5IFYyMTkgSDc0OCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDg2MDc3IiBzdHJva2Utd2lkdGg9IjIuMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgbWFya2VyLWVuZD0idXJsKCNhcnJvdykiLz4KPHBhdGggZD0iTTY5MSAyOTUgSDcxOSBWMjU2IEg3NDgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ4NjA3NyIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIG1hcmtlci1lbmQ9InVybCgjYXJyb3cpIi8+CjxyZWN0IHg9Ijc0OSIgeT0iMTk0IiB3aWR0aD0iMTYzIiBoZWlnaHQ9Ijg2IiByeD0iOSIgZmlsbD0iI0ZGRkZGRiIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI4MzAuNSIgeT0iMjMyIiBmb250LXNpemU9IjIwIiBmaWxsPSIjMDA2RTYzIiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7kuKTot6/lnYflrozmiJA8L3RleHQ+Cjx0ZXh0IHg9IjgzMC41IiB5PSIyNTkiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMwMDZFNjMiIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuWPr+WkjeeUqOWIhuWdl+e8k+WGsjwvdGV4dD4KPHBhdGggZD0iTTgzMSAyODAgVjM0OSBIMTI1IFYyODEiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ4NjA3NyIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIG1hcmtlci1lbmQ9InVybCgjYXJyb3cpIiBzdHJva2UtZGFzaGFycmF5PSI2IDUiLz4KPHRleHQgeD0iNDYyIiB5PSIzOTEiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI2MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuaJgOacieWdl+WujOaIkOWQjjwvdGV4dD4KPHJlY3QgeD0iMjQiIHk9IjQxMCIgd2lkdGg9IjQ0NCIgaGVpZ2h0PSI3NSIgcng9IjkiIGZpbGw9IiNGRkYwREEiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMjQ2IiB5PSI0NDIuNSIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzk5NTAxNCIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+6L6T5YWl5qKv5bqmIGRYPC90ZXh0Pgo8dGV4dCB4PSIyNDYiIHk9IjQ2OS41IiBmb250LXNpemU9IjE3IiBmaWxsPSIjOTk1MDE0IiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5IQ0NMIFNVTSDmsYfmgLvlkITor43ooajliIbniYfnmoTotKHnjK48L3RleHQ+CjxyZWN0IHg9IjQ5MiIgeT0iNDEwIiB3aWR0aD0iNDQ0IiBoZWlnaHQ9Ijc1IiByeD0iOSIgZmlsbD0iI0YwRjRGOCIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI3MTQiIHk9IjQ0Mi41IiBmb250LXNpemU9IjIwIiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7mnKzlnLDmnYPph43moq/luqYgZFc8L3RleHQ+Cjx0ZXh0IHg9IjcxNCIgeT0iNDY5LjUiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPui9rOWbniBCRjE277yM5L+d55WZ5Zyo5pys5Y2hPC90ZXh0Pgo8L3N2Zz4K"></button></figure>
+<p>图中虚线表示进入下一块，两条分支表示数据依赖，不保证实际并行。组件为每次调用分配独立的工作空间（workspace），其中一份分块缓冲供各块依次复用。前向统计任务读完分数后可覆盖该缓冲。反向须等 dX 和 dW 的计算任务都读完 dZ 后才能覆盖它。</p>
+<p>在同一次 megakernel 执行中，使用依赖事件协调生产者和消费者。跨执行流（stream）访问前，调用方须建立相应的执行依赖。执行计划（plan）只缓存不可变配置，各次调用分别保存反向所需的状态。</p>
+<h2 id="section-2">2. 预期收益来源</h2>
+<p><strong>显存收益取决于同时存活的张量，kernel 启动开销取决于主机侧需要提交多少次独立计算。</strong> 评估时保持训练输入和并行布局一致，分别核对以下三项。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th scope="col">收益</th>
+<th scope="col">机制</th>
+<th scope="col">判断依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>降低峰值显存</strong></td>
+<td>临时分数和分数梯度只保留当前块，避免整批驻留</td>
+<td>同样的训练输入下，比较整步峰值显存</td>
+</tr>
+<tr>
+<td>减少独立 kernel 启动</td>
+<td>NPU 侧运行时在一次 megakernel 执行中调度多个分块任务</td>
+<td>增加块数时，前向和反向的 megakernel 启动次数分别保持不变</td>
+</tr>
+<tr>
+<td>控制跨卡通信次数</td>
+<td>各块先在本地统计，再对整批统计量统一归约</td>
+<td>通信调用次数不随块数增加，检查实际等待时间</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="section-2-1">2.1 分块如何影响显存峰值</h3>
+<p>当每个元素占 b 字节时，单份完整分数占 <code>T × Vp × b</code>，一份分块缓冲占 <code>min(T,C) × Vp × b</code>。</p>
+<p><strong>示例参数与来源</strong>　以下数值仅用于演示量级，未从项目训练配置中读取。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th scope="col">来源</th>
+<th scope="col">参数</th>
+<th scope="col">示例值或计算式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>假设的输入与模型规模</td>
+<td>token 数 T、隐藏宽度 H、全局词表大小 V</td>
+<td>T = 8192，H = 7168，V = 131072</td>
+</tr>
+<tr>
+<td>假设的并行与分块配置</td>
+<td>词表并行卡数 P、每块 token 数 C</td>
+<td>P = 4，C = 256</td>
+</tr>
+<tr>
+<td>按上述假设推导</td>
+<td>每卡词表大小 Vp、分块数量 N</td>
+<td>Vp = V / P = 32768，N = ceil(T / C) = 32</td>
+</tr>
+</tbody>
+</table></div>
+<figure><button type="button" aria-label="放大图 4" class="zoom"><img width="960" height="430" alt="假设示例的单卡理论容量，单份 FP32 分数从 1024 MiB 缩至 32 MiB，权重梯度累加区仍为 896 MiB" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NjAgNDMwIiB3aWR0aD0iOTYwIiBoZWlnaHQ9IjQzMCIgZm9udC1mYW1pbHk9Ik1pY3Jvc29mdCBZYUhlaSwgTm90byBTYW5zIENKSyBTQywgQXJpYWwsIHNhbnMtc2VyaWYiPgo8dGl0bGU+5YGH6K6+56S65L6L77ya5pW05om55LiO5YiG5Z2X55qE57yT5Yay5a656YeP5a+55q+UPC90aXRsZT4KPGRlZnM+PG1hcmtlciBpZD0iYXJyb3ciIHZpZXdCb3g9IjAgMCAxMCAxMCIgcmVmWD0iOSIgcmVmWT0iNSIgbWFya2VyV2lkdGg9IjYiIG1hcmtlckhlaWdodD0iNiIgb3JpZW50PSJhdXRvIj48cGF0aCBkPSJNMCAwTDEwIDVMMCAxMFoiIGZpbGw9IiM0ODYwNzciLz48L21hcmtlcj48L2RlZnM+CjxyZWN0IHdpZHRoPSI5NjAiIGhlaWdodD0iNDMwIiBmaWxsPSJ3aGl0ZSIvPgo8dGV4dCB4PSIyNiIgeT0iNDAiIGZvbnQtc2l6ZT0iMjYiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5YiG5Z2X6IO957yp5bCP5ZOq5Lqb57yT5Yay77yfPC90ZXh0Pgo8dGV4dCB4PSIyNiIgeT0iNzIiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5Y2V5Y2h5Lyw566X77yITWlC77yJ44CC5YGH6K6+IDgxOTIg5LiqIHRva2VuIOWIhiAzMiDlnZfvvIzpmpDol4/lrr3luqYgNzE2OO+8jOavj+WNoeivjeihqOWkp+WwjyAzMjc2OOOAgjwvdGV4dD4KPHJlY3QgeD0iNjIzIiB5PSIyMSIgd2lkdGg9IjIyIiBoZWlnaHQ9IjE5IiByeD0iMyIgZmlsbD0iIzhDQTlDQyIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI2NTUiIHk9IjM4IiBmb250LXNpemU9IjE4IiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNTAwIiB0ZXh0LWFuY2hvcj0ic3RhcnQiPuaVtOaJuTwvdGV4dD4KPHJlY3QgeD0iNzYzIiB5PSIyMSIgd2lkdGg9IjIyIiBoZWlnaHQ9IjE5IiByeD0iMyIgZmlsbD0iIzAwNkU2MyIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI3OTUiIHk9IjM4IiBmb250LXNpemU9IjE4IiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNTAwIiB0ZXh0LWFuY2hvcj0ic3RhcnQiPuWIhuWdlzwvdGV4dD4KPHBhdGggZD0iTTIzNSAxMDFWMzE3IiBmaWxsPSJub25lIiBzdHJva2U9IiNERkU3RUUiIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjx0ZXh0IHg9IjIzNSIgeT0iMzQxIiBmb250LXNpemU9IjE2IiBmaWxsPSIjNDg2MDc3IiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj4wPC90ZXh0Pgo8cGF0aCBkPSJNMzg0IDEwMVYzMTciIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0RGRTdFRSIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KPHRleHQgeD0iMzg0IiB5PSIzNDEiIGZvbnQtc2l6ZT0iMTYiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPjI1NjwvdGV4dD4KPHBhdGggZD0iTTUzMyAxMDFWMzE3IiBmaWxsPSJub25lIiBzdHJva2U9IiNERkU3RUUiIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjx0ZXh0IHg9IjUzMyIgeT0iMzQxIiBmb250LXNpemU9IjE2IiBmaWxsPSIjNDg2MDc3IiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj41MTI8L3RleHQ+CjxwYXRoIGQ9Ik02ODIgMTAxVjMxNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjREZFN0VFIiBzdHJva2Utd2lkdGg9IjIuMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgo8dGV4dCB4PSI2ODIiIHk9IjM0MSIgZm9udC1zaXplPSIxNiIgZmlsbD0iIzQ4NjA3NyIgZm9udC13ZWlnaHQ9IjQwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+NzY4PC90ZXh0Pgo8cGF0aCBkPSJNODMxIDEwMVYzMTciIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0RGRTdFRSIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KPHRleHQgeD0iODMxIiB5PSIzNDEiIGZvbnQtc2l6ZT0iMTYiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPjEwMjQ8L3RleHQ+Cjx0ZXh0IHg9IjI1IiB5PSIxNTUiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI2MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+RlAzMiDliIbmlbDnvJPlhrI8L3RleHQ+CjxyZWN0IHg9IjIzNSIgeT0iMTEyIiB3aWR0aD0iNTk2IiBoZWlnaHQ9IjI4IiByeD0iMyIgZmlsbD0iIzhDQTlDQyIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI4NDQiIHk9IjEzMyIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzE2MkY0NyIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9InN0YXJ0Ij4xMDI0PC90ZXh0Pgo8cmVjdCB4PSIyMzUiIHk9IjE1MiIgd2lkdGg9IjE4LjYyNSIgaGVpZ2h0PSIyOCIgcng9IjMiIGZpbGw9IiMwMDZFNjMiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMjY2LjYyNSIgeT0iMTczIiBmb250LXNpemU9IjIwIiBmaWxsPSIjMDA2RTYzIiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ic3RhcnQiPjMyPC90ZXh0Pgo8dGV4dCB4PSIyNSIgeT0iMjY1IiBmb250LXNpemU9IjE4IiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNjAwIiB0ZXh0LWFuY2hvcj0ic3RhcnQiPkZQMzIg5p2D6YeN5qKv5bqm57Sv5Yqg5Yy6PC90ZXh0Pgo8cmVjdCB4PSIyMzUiIHk9IjIyMiIgd2lkdGg9IjUyMS41IiBoZWlnaHQ9IjI4IiByeD0iMyIgZmlsbD0iIzhDQTlDQyIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI3NjkuNSIgeT0iMjQzIiBmb250LXNpemU9IjIwIiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ic3RhcnQiPjg5NjwvdGV4dD4KPHJlY3QgeD0iMjM1IiB5PSIyNjIiIHdpZHRoPSI1MjEuNSIgaGVpZ2h0PSIyOCIgcng9IjMiIGZpbGw9IiMwMDZFNjMiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iNzY5LjUiIHk9IjI4MyIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9InN0YXJ0Ij44OTY8L3RleHQ+CjxyZWN0IHg9IjI2IiB5PSIzNjMiIHdpZHRoPSI5MDgiIGhlaWdodD0iNDciIHJ4PSI5IiBmaWxsPSIjRjBGNEY4IiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjQ4MCIgeT0iMzk0IiBmb250LXNpemU9IjE4IiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNTAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7ljZXku73liIbmlbDnvJPlhrLnvKnoh7MgMS8zMu+8jOadg+mHjeair+W6pue0r+WKoOWMuuWkp+Wwj+S4jeWPmOOAguaVtOatpeWzsOWAvOWPluWGs+S6juWTquS6m+W8oOmHj+WQjOaXtuWtmOa0u+OAgjwvdGV4dD4KPC9zdmc+Cg=="></button></figure>
+<p>以单份 FP32 分数为例，每个元素占 4 字节。整批为 <code>8192 × 32768 × 4 / 2²⁰ = 1024 MiB</code>，分块为 <code>256 × 32768 × 4 / 2²⁰ = 32 MiB</code>。权重梯度按词表和隐藏宽度分配，累加区为 <code>32768 × 7168 × 4 / 2²⁰ = 896 MiB</code>。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th scope="col">每卡存储项</th>
+<th style="text-align: right;">整批估算</th>
+<th style="text-align: right;">分块估算</th>
+<th scope="col">对峰值的影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单份 BF16 分数</td>
+<td style="text-align: right;">512 MiB</td>
+<td style="text-align: right;">16 MiB</td>
+<td>投影输出随块长缩小</td>
+</tr>
+<tr>
+<td>单份 FP32 分数或分数梯度</td>
+<td style="text-align: right;">1024 MiB</td>
+<td style="text-align: right;">32 MiB</td>
+<td>两者在不同阶段使用，不能叠加算节省量</td>
+</tr>
+<tr>
+<td>BF16 输入梯度</td>
+<td style="text-align: right;">112 MiB</td>
+<td style="text-align: right;">112 MiB</td>
+<td>整批归约，容量不变</td>
+</tr>
+<tr>
+<td>FP32 权重梯度累加区（采用同样累加策略时）</td>
+<td style="text-align: right;">896 MiB</td>
+<td style="text-align: right;">896 MiB</td>
+<td>与块长无关，可能决定反向峰值</td>
+</tr>
+</tbody>
+</table></div>
+<p>在这组假设下，单份分数缓冲缩小到 1/32。新增的 m、s 合计 64 KiB，dW 转为 BF16 时可能又分配 448 MiB。若现有训练路径没有额外的 FP32 累加区，或整步峰值发生在其他层，净收益可能远低于缓冲容量之差。测量时需同时记录前向、反向和完整训练步的峰值。</p>
+<h3 id="section-2-2">2.2 分块数量与 kernel 启动次数</h3>
+<p>目标是在每个 rank 上 <strong>前向和反向各启动一次 megakernel</strong>。HCCL 集合通信、指数和重标定与统计量打包、逐行损失计算均在 megakernel 之外提交。一次集合通信调用或一组整批运算可能启动多个底层 kernel，因此不能用操作数直接推算 kernel 启动总数。</p>
+<p>对非空多卡输入、同时求 dX 和 dW 的一次训练调用，PyTorch 原型在 Python 循环中逐块通信，本设计由 NPU 侧 worker 执行分块任务，主机侧按整批提交集合通信。原型的集合通信调用数为 <code>2N + 1</code>，终版目标为前向两次、反向一次。</p>
+<p><strong>分块示例（假设值）</strong>　沿用第 2.1 节的 T = 8192，分别假设 C 为 1024、256、128，推得 N 为 8、32、64。图中原型调用次数按公式计算，终版次数为设计目标，均未经过设备实测。</p>
+<figure><button type="button" aria-label="放大图 5" class="zoom"><img width="960" height="476" alt="假设示例中，8、32、64 块时原型分别调用集合通信 17、65、129 次，终版目标均为 3 次，前向和反向各启动一次 megakernel" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NjAgNDc2IiB3aWR0aD0iOTYwIiBoZWlnaHQ9IjQ3NiIgZm9udC1mYW1pbHk9Ik1pY3Jvc29mdCBZYUhlaSwgTm90byBTYW5zIENKSyBTQywgQXJpYWwsIHNhbnMtc2VyaWYiPgo8dGl0bGU+5YGH6K6+56S65L6L77ya5oyJ5Z2X5pWw5a+55q+U6ZuG5ZCI6YCa5L+h6LCD55So5LiOIG1lZ2FrZXJuZWwg5ZCv5Yqo5qyh5pWwPC90aXRsZT4KPGRlZnM+PG1hcmtlciBpZD0iYXJyb3ciIHZpZXdCb3g9IjAgMCAxMCAxMCIgcmVmWD0iOSIgcmVmWT0iNSIgbWFya2VyV2lkdGg9IjYiIG1hcmtlckhlaWdodD0iNiIgb3JpZW50PSJhdXRvIj48cGF0aCBkPSJNMCAwTDEwIDVMMCAxMFoiIGZpbGw9IiM0ODYwNzciLz48L21hcmtlcj48L2RlZnM+CjxyZWN0IHdpZHRoPSI5NjAiIGhlaWdodD0iNDc2IiBmaWxsPSJ3aGl0ZSIvPgo8dGV4dCB4PSIyNiIgeT0iNDAiIGZvbnQtc2l6ZT0iMjYiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5Z2X5pWw5aKe5Yqg77yM5ZOq5Lqb5o+Q5Lqk5qyh5pWw5Lya5aKe6ZW/77yfPC90ZXh0Pgo8dGV4dCB4PSIyNiIgeT0iNzIiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5YGH6K6+5q+P5Y2hIDgxOTIg5LiqIHRva2Vu77yM5Z2X6ZW/5L6d5qyh5Li6IDEwMjTjgIEyNTbjgIExMjjjgILljp/lnovmjInlhazlvI/mjqjnrpfvvIznu4jniYjkuLrorr7orqHnm67moIfjgII8L3RleHQ+Cjx0ZXh0IHg9IjMwIiB5PSIxMjgiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+6ZuG5ZCI6YCa5L+h6LCD55So5qyh5pWwPC90ZXh0Pgo8cmVjdCB4PSIyNzgiIHk9IjExMSIgd2lkdGg9IjIwIiBoZWlnaHQ9IjE4IiByeD0iMyIgZmlsbD0iIzhDQTlDQyIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSIzMDUiIHk9IjEyNyIgZm9udC1zaXplPSIxNyIgZmlsbD0iIzE2MkY0NyIgZm9udC13ZWlnaHQ9IjUwMCIgdGV4dC1hbmNob3I9InN0YXJ0Ij7pgJDlnZfljp/lnos8L3RleHQ+CjxyZWN0IHg9IjQzNSIgeT0iMTExIiB3aWR0aD0iMjAiIGhlaWdodD0iMTgiIHJ4PSIzIiBmaWxsPSIjMDA2RTYzIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjQ2MiIgeT0iMTI3IiBmb250LXNpemU9IjE3IiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNTAwIiB0ZXh0LWFuY2hvcj0ic3RhcnQiPuaVtOaJueW9kue6pjwvdGV4dD4KPHRleHQgeD0iOTIiIHk9IjE5NiIgZm9udC1zaXplPSIxOCIgZmlsbD0iIzQ4NjA3NyIgZm9udC13ZWlnaHQ9IjYwMCIgdGV4dC1hbmNob3I9ImVuZCI+OCDlnZc8L3RleHQ+CjxyZWN0IHg9IjExMCIgeT0iMTY1IiB3aWR0aD0iNTYuMDk5OTk5OTk5OTk5OTk0IiBoZWlnaHQ9IjIyIiByeD0iMiIgZmlsbD0iIzhDQTlDQyIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSIxNzcuMSIgeT0iMTgzIiBmb250LXNpemU9IjE4IiBmaWxsPSIjMTYyRjQ3IiBmb250LXdlaWdodD0iNjAwIiB0ZXh0LWFuY2hvcj0ic3RhcnQiPjE3PC90ZXh0Pgo8cmVjdCB4PSIxMTAiIHk9IjE5NSIgd2lkdGg9IjkuODk5OTk5OTk5OTk5OTk5IiBoZWlnaHQ9IjIyIiByeD0iMiIgZmlsbD0iIzAwNkU2MyIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSIxMzAuOSIgeT0iMjEzIiBmb250LXNpemU9IjE4IiBmaWxsPSIjMDA2RTYzIiBmb250LXdlaWdodD0iNjAwIiB0ZXh0LWFuY2hvcj0ic3RhcnQiPjM8L3RleHQ+Cjx0ZXh0IHg9IjkyIiB5PSIyODIiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI2MDAiIHRleHQtYW5jaG9yPSJlbmQiPjMyIOWdlzwvdGV4dD4KPHJlY3QgeD0iMTEwIiB5PSIyNTEiIHdpZHRoPSIyMTQuNSIgaGVpZ2h0PSIyMiIgcng9IjIiIGZpbGw9IiM4Q0E5Q0MiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMzM1LjUiIHk9IjI2OSIgZm9udC1zaXplPSIxOCIgZmlsbD0iIzE2MkY0NyIgZm9udC13ZWlnaHQ9IjYwMCIgdGV4dC1hbmNob3I9InN0YXJ0Ij42NTwvdGV4dD4KPHJlY3QgeD0iMTEwIiB5PSIyODEiIHdpZHRoPSI5Ljg5OTk5OTk5OTk5OTk5OSIgaGVpZ2h0PSIyMiIgcng9IjIiIGZpbGw9IiMwMDZFNjMiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMTMwLjkiIHk9IjI5OSIgZm9udC1zaXplPSIxOCIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjYwMCIgdGV4dC1hbmNob3I9InN0YXJ0Ij4zPC90ZXh0Pgo8dGV4dCB4PSI5MiIgeT0iMzY4IiBmb250LXNpemU9IjE4IiBmaWxsPSIjNDg2MDc3IiBmb250LXdlaWdodD0iNjAwIiB0ZXh0LWFuY2hvcj0iZW5kIj42NCDlnZc8L3RleHQ+CjxyZWN0IHg9IjExMCIgeT0iMzM3IiB3aWR0aD0iNDI1LjciIGhlaWdodD0iMjIiIHJ4PSIyIiBmaWxsPSIjOENBOUNDIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjU0Ni43IiB5PSIzNTUiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI2MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+MTI5PC90ZXh0Pgo8cmVjdCB4PSIxMTAiIHk9IjM2NyIgd2lkdGg9IjkuODk5OTk5OTk5OTk5OTk5IiBoZWlnaHQ9IjIyIiByeD0iMiIgZmlsbD0iIzAwNkU2MyIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSIxMzAuOSIgeT0iMzg1IiBmb250LXNpemU9IjE4IiBmaWxsPSIjMDA2RTYzIiBmb250LXdlaWdodD0iNjAwIiB0ZXh0LWFuY2hvcj0ic3RhcnQiPjM8L3RleHQ+CjxyZWN0IHg9IjYwOCIgeT0iOTgiIHdpZHRoPSIzMjgiIGhlaWdodD0iMzA3IiByeD0iOSIgZmlsbD0iI0VBRjJGRiIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI3NzIiIHk9IjEzOSIgZm9udC1zaXplPSIyMSIgZmlsbD0iIzIxNUE5RCIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+bWVnYWtlcm5lbCDlkK/liqjmrKHmlbA8L3RleHQ+Cjx0ZXh0IHg9Ijc3MiIgeT0iMjIwIiBmb250LXNpemU9IjUyIiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj4xICsgMTwvdGV4dD4KPHRleHQgeD0iNzcyIiB5PSIyNTgiIGZvbnQtc2l6ZT0iMTkiIGZpbGw9IiMyMTVBOUQiIGZvbnQtd2VpZ2h0PSI2MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPuWJjeWQkeS4gOasoe+8jOWPjeWQkeS4gOasoTwvdGV4dD4KPHBhdGggZD0iTTYzNSAyODUgSDkwOSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQzREOUYxIiBzdHJva2Utd2lkdGg9IjIuMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgo8dGV4dCB4PSI3NzIiIHk9IjMyNCIgZm9udC1zaXplPSIxOCIgZmlsbD0iIzE2MkY0NyIgZm9udC13ZWlnaHQ9IjQwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5LiA5qyh5ZCv5Yqo6KaG55uW5YWo6YOo5Z2XPC90ZXh0Pgo8dGV4dCB4PSI3NzIiIHk9IjM1OCIgZm9udC1zaXplPSIxOCIgZmlsbD0iIzE2MkY0NyIgZm9udC13ZWlnaHQ9IjQwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5bC+5Z2X5Lmf55Sx5pys5qyh5omn6KGM5aSE55CGPC90ZXh0Pgo8dGV4dCB4PSI0ODAiIHk9IjQ1MSIgZm9udC1zaXplPSIxOCIgZmlsbD0iIzE2MkY0NyIgZm9udC13ZWlnaHQ9IjYwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+SENDTCDosIPnlKjlkowgbWVnYWtlcm5lbCDlkK/liqjliIbliKvorqHmlbDjgILpgJrov4cgTlBVIOaXtumXtOe6v+aguOWvuSBrZXJuZWwg5ZCv5Yqo5oC75pWw44CCPC90ZXh0Pgo8L3N2Zz4K"></button></figure>
+<p><strong>成立条件。</strong> 一份执行配置必须能描述全部任务及依赖事件，尾块也由同一次 megakernel 执行处理。如果每次最多处理 K 块，主机侧就需要为每个方向启动 <code>ceil(N/K)</code> 次 megakernel。如果主机侧仍逐块提交矩阵运算、清零或类型转换，独立 kernel 的启动次数也会增长。</p>
+<h3 id="section-2-3">2.3 哪些成本可能抵消收益</h3>
+<ul>
+<li><strong>计算量。</strong> 若现有路径保留前向结果，同时求 dX 和 dW 的矩阵工作量约为 3 次同规模乘法。重算增加 1 次，按乘加次数推算，矩阵 FLOPs 约增加 33%，该比例不能直接换算为整步耗时增幅。若现有路径也重算，按实际差值比较。</li>
+<li><strong>通信量。</strong> 整批归约减少集合通信调用次数。前向仍需输入 3T 个 FP32 元素，按第 2.1 节的假设估算为 96 KiB，反向 dX 的逻辑输入为 112 MiB。若现有训练路径已做整批归约，不重复计入通信收益。</li>
+<li><strong>带宽与等待。</strong> 小块可能降低AIC 利用率，反复读权重和更新 dW。复用同一份分块缓冲会限制块间并发，整批统计推迟首次通信。只有时间线和读写计数证实后，才能认定减少了显存带宽占用或设备空闲。</li>
+</ul>
+<h2 id="section-3">3. HyperMulticore 支持与开发缺口</h2>
+<p><strong>可以复用现有调度和接入机制，需补齐 MegaLMHead 专用计算。</strong> MegaMHC 已展示 AIC 与 AIV 协作，MegaGate 可参考逐行计算的组织方式，MegaMoE 可参考跨卡资源管理。词表并行需要的跨卡最大值与求和由 HCCL 承担。</p>
+<figure><button type="button" aria-label="放大图 6" class="zoom"><img width="960" height="397" alt="已有的矩阵与向量编排、设备调度和跨卡通信分别支持哪些专用开发工作" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NjAgMzk3IiB3aWR0aD0iOTYwIiBoZWlnaHQ9IjM5NyIgZm9udC1mYW1pbHk9Ik1pY3Jvc29mdCBZYUhlaSwgTm90byBTYW5zIENKSyBTQywgQXJpYWwsIHNhbnMtc2VyaWYiPgo8dGl0bGU+SHlwZXJNdWx0aWNvcmUg546w5pyJ5pSv5oyB5LiO5LiT55So5byA5Y+R5bel5L2cPC90aXRsZT4KPGRlZnM+PG1hcmtlciBpZD0iYXJyb3ciIHZpZXdCb3g9IjAgMCAxMCAxMCIgcmVmWD0iOSIgcmVmWT0iNSIgbWFya2VyV2lkdGg9IjYiIG1hcmtlckhlaWdodD0iNiIgb3JpZW50PSJhdXRvIj48cGF0aCBkPSJNMCAwTDEwIDVMMCAxMFoiIGZpbGw9IiM0ODYwNzciLz48L21hcmtlcj48L2RlZnM+CjxyZWN0IHdpZHRoPSI5NjAiIGhlaWdodD0iMzk3IiBmaWxsPSJ3aGl0ZSIvPgo8dGV4dCB4PSIyNiIgeT0iNDAiIGZvbnQtc2l6ZT0iMjYiIGZpbGw9IiMxNjJGNDciIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5bey5pyJ5qGG5p625Y+v5Lul5pSv5pKR5ZOq5Lqb5bel5L2c77yfPC90ZXh0Pgo8dGV4dCB4PSIyNiIgeT0iNzIiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IiM0ODYwNzciIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJzdGFydCI+5bem5L6n5piv546w5pyJ5py65Yi25ZKM5Y+C6ICD5a6e546w77yM5Y+z5L6n5pivIE1lZ2FMTUhlYWQg6ZyA6KaB5a6M5oiQ55qE5byA5Y+R5bel5L2c44CCPC90ZXh0Pgo8cmVjdCB4PSIyNiIgeT0iMTAxIiB3aWR0aD0iMzQ5IiBoZWlnaHQ9IjgxIiByeD0iOSIgZmlsbD0iI0VBRjJGRiIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSIyMDAuNSIgeT0iMTM2LjUiIGZvbnQtc2l6ZT0iMjAiIGZpbGw9IiMyMTVBOUQiIGZvbnQtd2VpZ2h0PSI3MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPk1lZ2FNSEMg5LiOIE1lZ2FHYXRlPC90ZXh0Pgo8dGV4dCB4PSIyMDAuNSIgeT0iMTYzLjUiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMyMTVBOUQiIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPkFJQyDkuI4gQUlWIOeahOS7u+WKoee8luaOkjwvdGV4dD4KPHBhdGggZD0iTTM3NSAxNDIgTDQ0OSAxNDIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ4NjA3NyIgc3Ryb2tlLXdpZHRoPSIyLjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIG1hcmtlci1lbmQ9InVybCgjYXJyb3cpIi8+CjxyZWN0IHg9IjQ1MCIgeT0iMTAxIiB3aWR0aD0iNDg0IiBoZWlnaHQ9IjgxIiByeD0iOSIgZmlsbD0iI0RERjVFRSIgc3Ryb2tlPSJub25lIiBzdHJva2Utd2lkdGg9IjEuNSIvPgo8dGV4dCB4PSI2OTIiIHk9IjEzNi41IiBmb250LXNpemU9IjIwIiBmaWxsPSIjMDA2RTYzIiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7mipXlvbHjgIHkuqTlj4nnhrXkuI7moq/luqbku7vliqE8L3RleHQ+Cjx0ZXh0IHg9IjY5MiIgeT0iMTYzLjUiIGZvbnQtc2l6ZT0iMTciIGZpbGw9IiMwMDZFNjMiIGZvbnQtd2VpZ2h0PSI0MDAiIHRleHQtYW5jaG9yPSJtaWRkbGUiPumAgumFjeefqemYteW4g+WxgO+8jOihpem9kOmAkOihjOe7n+iuoeS4juair+W6puiuoeeulzwvdGV4dD4KPHJlY3QgeD0iMjYiIHk9IjE5OCIgd2lkdGg9IjM0OSIgaGVpZ2h0PSI4MSIgcng9IjkiIGZpbGw9IiNFQUYyRkYiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iMjAwLjUiIHk9IjIzMy41IiBmb250LXNpemU9IjIwIiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNzAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5OUFUg5L6nIHdvcmtlcjwvdGV4dD4KPHRleHQgeD0iMjAwLjUiIHk9IjI2MC41IiBmb250LXNpemU9IjE3IiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7miafooYzpmJ/liJfjgIHkvp3otZbkuovku7bkuI7ov5DooYzml7bosIPluqY8L3RleHQ+CjxwYXRoIGQ9Ik0zNzUgMjM5IEw0NDkgMjM5IiBmaWxsPSJub25lIiBzdHJva2U9IiM0ODYwNzciIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBtYXJrZXItZW5kPSJ1cmwoI2Fycm93KSIvPgo8cmVjdCB4PSI0NTAiIHk9IjE5OCIgd2lkdGg9IjQ4NCIgaGVpZ2h0PSI4MSIgcng9IjkiIGZpbGw9IiNEREY1RUUiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iNjkyIiB5PSIyMzMuNSIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5YiG5Z2X5Lu75Yqh57yW5o6S5LiO57yT5Yay5aSN55SoPC90ZXh0Pgo8dGV4dCB4PSI2OTIiIHk9IjI2MC41IiBmb250LXNpemU9IjE3IiBmaWxsPSIjMDA2RTYzIiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7kuIDmrKHlkK/liqjopobnm5blhajpg6jlnZfvvIzmiYDmnInmtojotLnogIXor7vlrozlkI7lho3lpI3nlKg8L3RleHQ+CjxyZWN0IHg9IjI2IiB5PSIyOTUiIHdpZHRoPSIzNDkiIGhlaWdodD0iODEiIHJ4PSI5IiBmaWxsPSIjRUFGMkZGIiBzdHJva2U9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+Cjx0ZXh0IHg9IjIwMC41IiB5PSIzMzAuNSIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzIxNUE5RCIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+UHlUb3JjaCDkuI4gSENDTDwvdGV4dD4KPHRleHQgeD0iMjAwLjUiIHk9IjM1Ny41IiBmb250LXNpemU9IjE3IiBmaWxsPSIjMjE1QTlEIiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7oh6rliqjlvq7liIblkozot6jljaHmnIDlpKflgLzjgIHmsYLlkow8L3RleHQ+CjxwYXRoIGQ9Ik0zNzUgMzM2IEw0NDkgMzM2IiBmaWxsPSJub25lIiBzdHJva2U9IiM0ODYwNzciIHN0cm9rZS13aWR0aD0iMi4zIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBtYXJrZXItZW5kPSJ1cmwoI2Fycm93KSIvPgo8cmVjdCB4PSI0NTAiIHk9IjI5NSIgd2lkdGg9IjQ4NCIgaGVpZ2h0PSI4MSIgcng9IjkiIGZpbGw9IiNEREY1RUUiIHN0cm9rZT0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPHRleHQgeD0iNjkyIiB5PSIzMzAuNSIgZm9udC1zaXplPSIyMCIgZmlsbD0iIzAwNkU2MyIgZm9udC13ZWlnaHQ9IjcwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+5pW05om557uf6K6h6YeP5b2S57qmPC90ZXh0Pgo8dGV4dCB4PSI2OTIiIHk9IjM1Ny41IiBmb250LXNpemU9IjE3IiBmaWxsPSIjMDA2RTYzIiBmb250LXdlaWdodD0iNDAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7nu5/kuIDlkITljaHnmoTmlbDlgLzln7rlh4bvvIzmmI7noa7moq/luqblvZLlsZ48L3RleHQ+Cjwvc3ZnPgo="></button></figure>
+<h3 id="section-3-1">3.1 已有能力如何复用</h3>
+<div class="grid"><table>
+<thead>
+<tr>
+<th scope="col">模块</th>
+<th scope="col">源码可见能力</th>
+<th scope="col">MegaLMHead 需要补齐的部分</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>组件与自动微分</td>
+<td>PyTorch 原型 已复用参数、传递上游梯度并重算投影</td>
+<td>将 Python 循环中的分块计算编排为 megakernel 内的任务，改为整批归约，保留参数身份和逐 token 语义</td>
+</tr>
+<tr>
+<td>矩阵任务</td>
+<td><a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/modules/mega_mhc/graph.py">MegaMHC 投影</a> 展示 AIC 任务分配与事件设置</td>
+<td>核对 XWᵀ、dZW、dZᵀX 三种布局的转置、尾块和 FP32 累加支持，补任务适配</td>
+</tr>
+<tr>
+<td>向量任务</td>
+<td><a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/modules/mega_gate/plan.py">MegaGate 计划</a> 展示 AIV 行操作编排</td>
+<td>增加稳定行统计、标签定位、重标定、CE 和 dZ 计算，验证忽略行处理</td>
+</tr>
+<tr>
+<td>NPU 侧运行时调度</td>
+<td><a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/runtime/worker_kernel.h">NPU 侧 worker</a> 的 ProcessTasks 负责取任务，<a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/hyper_mega_mhc/op_kernel/worker_kernel.cpp">MegaMHC 分发</a> 的 ExecuteComputeKernel 按类型执行</td>
+<td>按真实块数生成执行队列和依赖事件，保证不会提前复用缓冲或阻塞生产者</td>
+</tr>
+<tr>
+<td>词表组通信</td>
+<td>原型已调用 PyTorch 的组内 AllReduce，<a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/docs/design/mega_moe_design.md">MegaMoE</a> 可参考资源生命周期</td>
+<td>使用 HCCL 的 MAX 与 SUM，核对组内 rank、通信顺序和数据可见性。无须新增设备内 SHMEM 集合通信</td>
+</tr>
+<tr>
+<td>框架接入</td>
+<td><a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/torch/ops.py">PyTorch 封装</a>、<a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/torch/csrc/mega_mhc.cpp">C++ 绑定</a> 与 <a href="https://github.com/PlutoWangVip/hyper-multicore/tree/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/hyper_mega_mhc">CANN 入口</a> 已有范例</td>
+<td>补齐前反向注册、参数布局、工作空间、启动参数、任务分发、构建和诊断接入</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="section-3-2">3.2 哪些问题会影响落地</h3>
+<p><strong>任务容量。</strong> <a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/scheduler/builder.py">allocate_graph_config</a> 根据专家数和专家并行规模推算事件容量，无法据此证明词表投影的事件空间足够。组件应按真实任务、依赖和临时存储直接组装执行配置，校验每个事件的生产者数量及队列顺序。公共调度层保留已有默认行为。</p>
+<p><strong>矩阵任务与显存。</strong> 现有投影和分组矩阵乘法只证明框架有接入机制。能否在同一次反向 megakernel 执行中完成三种矩阵计算、按块安全累加并满足精度要求，需在目标芯片核实。若 dW 累加区成为峰值，必须据实报告，不能假定外部优化器缓冲可直接复用。</p>
+<p><strong>模型适配。</strong> 接入时确认输出权重是否与 embedding 共享、现有并行层是否已经归约 dX，以及损失是否另有消费者。若重复归约或改变标签、损失分母，数值对照将失去意义。</p>
+<h2 id="section-4">4. 评审与验收依据</h2>
+<p><strong>先核对训练结果，再评估整步收益。</strong> 使用完整词表计算作为数值参考，使用目标模型当前的训练路径作为显存与耗时基线。</p>
+<div class="grid"><table>
+<thead>
+<tr>
+<th scope="col">评审问题</th>
+<th scope="col">需要看到的证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>融合后训练结果是否一致</td>
+<td>在小规模输入上对照完整词表的 FP32 输出投影和交叉熵，检查逐 token loss、dX、本地 dW 和参数更新。覆盖分片边界、尾块、全忽略、极端分数与非均匀上游梯度。BF16 同时核对舍入语义和 FP32 误差</td>
+</tr>
+<tr>
+<td>峰值显存是否下降</td>
+<td>与目标模型现有训练路径固定相同输入、设备、精度、并行布局及优化器。预热后分别记录最坏 rank 的峰值分配、保留内存与实际大张量生命周期</td>
+</tr>
+<tr>
+<td>提交开销是否下降</td>
+<td>按第 2.2 节改变块长，关联主机侧与 NPU 侧时间线，分别统计 megakernel 启动次数、其他 kernel 启动次数、HCCL 调用次数和 megakernel 内的 task 数量，定位提交间隙。时间线采集与正式计时分开</td>
+</tr>
+<tr>
+<td>对整步训练是否有价值</td>
+<td>关闭诊断后重复测量，比较最慢 rank 的整步耗时中位数、P95 和有效 token 吞吐。若基线显存不足，另报可运行容量，并在共同可运行形状比较耗时</td>
+</tr>
+</tbody>
+</table></div>
+<p>最终评审以目标模型的显存预算和可接受耗时为准。仅在双卡上比较原型在两个块长下的峰值，无法证明原生融合或相对实际训练路径的收益。</p>
+<footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
+</main></div>
+<dialog id="viewer" aria-label="放大查看配图"><button type="button">关闭大图 ×</button><img alt=""></dialog>
+<script>
+const toc=document.querySelector('nav'),menu=document.querySelector('#menu'),viewer=document.querySelector('#viewer'),large=viewer.querySelector('img');
+function toggle(open){toc.classList.toggle('open',open);menu.setAttribute('aria-expanded',String(open))}
+menu.onclick=()=>toggle(!toc.classList.contains('open'));
+toc.onclick=()=>toggle(false);
+document.querySelector('main').addEventListener('click',()=>toggle(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')toggle(false)});
+const headings=Array.from(document.querySelectorAll('h1,h2,h3')),links=Array.from(toc.querySelectorAll('a'));
+let last=-1;
+function current(){
+let i=0;headings.forEach((el,n)=>{if(el.getBoundingClientRect().top<110)i=n});
+if(window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-3)i=headings.length-1;
+if(last!==i){links.forEach(a=>a.removeAttribute('aria-current'));links[i].setAttribute('aria-current','location');last=i}
+}
+current();window.addEventListener('scroll',current,{passive:true});
+document.querySelectorAll('.zoom').forEach(b=>b.onclick=()=>{const im=b.querySelector('img');large.src=im.src;large.alt=im.alt;viewer.showModal();viewer.scrollLeft=0});
+viewer.addEventListener('click',e=>{if(e.target!==large)viewer.close()});
+</script>
+</body>
+</html>
