@@ -6,23 +6,23 @@
 <text x="26" y="72" font-size="18" fill="#486077" font-weight="400" text-anchor="start">左侧是现有机制和参考实现，右侧是 MegaLMHead 需要完成的开发工作。</text>
 <rect x="26" y="101" width="349" height="81" rx="9" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
 <text x="200.5" y="136.5" font-size="20" fill="#215A9D" font-weight="700" text-anchor="middle">MegaMHC 与 MegaGate</text>
-<text x="200.5" y="163.5" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">AIC 与 AIV 的任务编排</text>
+<text x="200.5" y="163.5" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">AIC 与 AIV 的 task 编排</text>
 <path d="M375 142 L449 142" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect x="450" y="101" width="484" height="81" rx="9" fill="#DDF5EE" stroke="none" stroke-width="1.5"/>
-<text x="692" y="136.5" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">投影、交叉熵与梯度任务</text>
+<text x="692" y="136.5" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">输出投影、交叉熵与梯度计算</text>
 <text x="692" y="163.5" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">适配矩阵布局，补齐逐行统计与梯度计算</text>
 <rect x="26" y="198" width="349" height="81" rx="9" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
 <text x="200.5" y="233.5" font-size="20" fill="#215A9D" font-weight="700" text-anchor="middle">NPU 侧 worker</text>
-<text x="200.5" y="260.5" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">执行队列、依赖事件与运行时调度</text>
+<text x="200.5" y="260.5" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">task 队列、event 与 runtime 调度</text>
 <path d="M375 239 L449 239" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect x="450" y="198" width="484" height="81" rx="9" fill="#DDF5EE" stroke="none" stroke-width="1.5"/>
-<text x="692" y="233.5" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">分块任务编排与缓冲复用</text>
-<text x="692" y="260.5" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">一次启动覆盖全部块，所有消费者读完后再复用</text>
+<text x="692" y="233.5" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">分块 task 编排与 buffer 复用</text>
+<text x="692" y="260.5" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">一次 launch 覆盖所有块，读完后再复用 buffer</text>
 <rect x="26" y="295" width="349" height="81" rx="9" fill="#EAF2FF" stroke="none" stroke-width="1.5"/>
 <text x="200.5" y="330.5" font-size="20" fill="#215A9D" font-weight="700" text-anchor="middle">PyTorch 与 HCCL</text>
-<text x="200.5" y="357.5" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">自动微分和跨卡最大值、求和</text>
+<text x="200.5" y="357.5" font-size="17" fill="#215A9D" font-weight="400" text-anchor="middle">autograd 与 AllReduce MAX / SUM</text>
 <path d="M375 336 L449 336" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect x="450" y="295" width="484" height="81" rx="9" fill="#DDF5EE" stroke="none" stroke-width="1.5"/>
-<text x="692" y="330.5" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">整批统计量归约</text>
+<text x="692" y="330.5" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">对整批统计量执行 AllReduce</text>
 <text x="692" y="357.5" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">统一各卡的数值基准，明确梯度归属</text>
 </svg>

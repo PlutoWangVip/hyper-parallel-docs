@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 508" width="960" height="508" font-family="Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif">
-<title>反向双分支与分块缓冲复用条件</title>
+<title>反向计算的两路 GEMM 与 buffer 复用条件</title>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#486077"/></marker></defs>
 <rect width="960" height="508" fill="white"/>
-<text x="26" y="40" font-size="26" fill="#162F47" font-weight="700" text-anchor="start">反向计算何时可以覆盖 dZ？</text>
-<text x="26" y="72" font-size="18" fill="#486077" font-weight="400" text-anchor="start">同时求输入梯度与权重梯度时，两条分支都读完当前块的 dZ，下一块才可复用缓冲。</text>
+<text x="26" y="40" font-size="26" fill="#162F47" font-weight="700" text-anchor="start">反向计算时，何时可以覆盖 dlogits？</text>
+<text x="26" y="72" font-size="18" fill="#486077" font-weight="400" text-anchor="start">同时计算 dX 和 dW 时，须等两路 GEMM 都读完当前块的 dlogits，下一块才能复用 buffer。</text>
 <rect x="24" y="94" width="912" height="271" rx="14" fill="#F3FBF9" stroke="#92CDC1" stroke-width="1.5"/>
 <text x="46" y="126" font-size="20" fill="#006E63" font-weight="700" text-anchor="start">反向 megakernel</text>
 <text x="909" y="126" font-size="18" fill="#006E63" font-weight="500" text-anchor="end">块内数据依赖示意</text>
 <rect x="45" y="194" width="160" height="86" rx="9" fill="#DDF5EE" stroke="none" stroke-width="1.5"/>
-<text x="125" y="232" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">重算投影</text>
+<text x="125" y="232" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">重算 logits</text>
 <text x="125" y="259" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">读取 X 和 W</text>
 <rect x="239" y="194" width="185" height="86" rx="9" fill="#DDF5EE" stroke="none" stroke-width="1.5"/>
-<text x="331.5" y="232" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">生成 dZ</text>
+<text x="331.5" y="232" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">计算 dlogits</text>
 <text x="331.5" y="259" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">使用 m、s 和 g</text>
 <path d="M205 237 L238 237" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <path d="M424 237 H448 V184 H479" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
@@ -26,12 +26,12 @@
 <path d="M691 295 H719 V256 H748" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect x="749" y="194" width="163" height="86" rx="9" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
 <text x="830.5" y="232" font-size="20" fill="#006E63" font-weight="700" text-anchor="middle">两路均完成</text>
-<text x="830.5" y="259" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">可复用分块缓冲</text>
+<text x="830.5" y="259" font-size="17" fill="#006E63" font-weight="400" text-anchor="middle">可复用 buffer</text>
 <path d="M831 280 V349 H125 V281" fill="none" stroke="#486077" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)" stroke-dasharray="6 5"/>
 <text x="462" y="391" font-size="18" fill="#486077" font-weight="600" text-anchor="middle">所有块完成后</text>
 <rect x="24" y="410" width="444" height="75" rx="9" fill="#FFF0DA" stroke="none" stroke-width="1.5"/>
 <text x="246" y="442.5" font-size="20" fill="#995014" font-weight="700" text-anchor="middle">输入梯度 dX</text>
-<text x="246" y="469.5" font-size="17" fill="#995014" font-weight="400" text-anchor="middle">HCCL SUM 汇总各词表分片的贡献</text>
+<text x="246" y="469.5" font-size="17" fill="#995014" font-weight="400" text-anchor="middle">AllReduce SUM 汇总各 rank 的贡献</text>
 <rect x="492" y="410" width="444" height="75" rx="9" fill="#F0F4F8" stroke="none" stroke-width="1.5"/>
 <text x="714" y="442.5" font-size="20" fill="#162F47" font-weight="700" text-anchor="middle">本地权重梯度 dW</text>
 <text x="714" y="469.5" font-size="17" fill="#162F47" font-weight="400" text-anchor="middle">转回 BF16，保留在本卡</text>
