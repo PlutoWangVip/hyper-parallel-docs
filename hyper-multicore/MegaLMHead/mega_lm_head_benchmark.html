@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MegaLMHead Benchmark 与开发进度</title>
+<style>
+:root{--ink:#152e45;--muted:#53687c;--line:#d8e3ed;--sea:#006c63;--blue:#185591;--paper:#fff;--pale:#f3f7fa;--top:60px}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.85 "Segoe UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;-webkit-font-smoothing:antialiased}
+header{position:sticky;top:0;z-index:5;background:#102e48;color:white}
+.bar,.layout{max-width:1310px;padding:0 4vw;margin:auto;display:flex}
+.bar{height:var(--top);align-items:center;gap:16px}
+.brand{font-size:18px;font-weight:650;letter-spacing:.15px}
+.mark{display:inline-flex;gap:3px;align-items:end;margin-right:10px;vertical-align:-2px}
+.mark i{display:block;width:5px;height:13px;background:#6be0cb;border-radius:1px}.mark i:nth-child(2){height:20px}.mark i:nth-child(3){height:16px}
+.bar small{border-left:1px solid #66849c;padding-left:16px;color:#d9e5ef;font-size:14px}
+button{font:inherit;cursor:pointer;color:inherit}
+.actions{display:flex;gap:8px;margin-left:auto}.tool{background:none;border:1px solid #678399;padding:3px 14px;border-radius:6px;font-size:14px}.tool:hover{background:#2b4961}
+#menu{display:none}
+.layout{gap:clamp(36px,4vw,67px)}
+nav{flex:0 0 260px;position:sticky;align-self:flex-start;top:var(--top);padding:40px 0 32px;max-height:calc(100vh - var(--top));overflow:auto}
+nav strong{font-size:13px;color:var(--muted);font-weight:600;display:block;margin:0 0 13px 12px;letter-spacing:2px}
+nav a{line-height:1.55;display:block;padding:7px 9px 7px 12px;font-size:14px;border-left:2px solid transparent;border-radius:0 5px 5px 0;font-weight:600;color:var(--ink);text-decoration:none}
+nav a.l3{padding-left:23px;color:var(--muted);font-size:13.5px;font-weight:400}
+nav a.l2{margin-top:9px}nav a:hover{background:var(--pale)}
+nav a[aria-current]{color:var(--sea);border-left-color:var(--sea);background:#e6f6f2;font-weight:600}
+main{flex:1;min-width:0;padding:40px 0 70px;max-width:920px}
+h1,h2,h3{scroll-margin-top:calc(var(--top) + 20px);line-height:1.4;text-wrap:balance}
+h1{margin:0 0 20px;font-size:clamp(29px,3vw,39px);letter-spacing:-.5px}
+h2{font-size:26px;border-top:1px solid var(--line);margin:45px 0 14px;padding-top:26px}
+h3{font-size:20px;margin:32px 0 12px;color:#174669}
+p,ul{margin:12px 0 17px}li{margin-bottom:10px}ul{padding-left:1.4em}
+main a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+h1+p{font-size:17px;line-height:1.9}
+h1+p strong,main>p>strong:first-child{color:var(--sea)}
+.grid{margin:18px 0 23px;overflow:auto;border:1px solid var(--line);border-radius:9px}
+table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.75;text-align:left;min-width:560px}
+th,td{padding:11px 15px;vertical-align:top;overflow-wrap:anywhere}
+th{background:#e9f1f8;color:#173d60;font-weight:650;white-space:nowrap}
+td{border-top:1px solid var(--line)}
+tbody tr:nth-child(even){background:#f8fafc}
+td:first-child{font-weight:600;min-width:116px;width:20%}
+table:has(th:nth-child(4)) td:first-child{width:26%}
+table:has(th:nth-child(4)) td:nth-child(2),table:has(th:nth-child(4)) td:nth-child(3){white-space:nowrap}
+.grid:first-of-type td:first-child{color:#1a527a;white-space:nowrap}
+code{font: .93em/1.65 Consolas,monospace;background:#eef3f8;padding:2px 4px;border-radius:4px;overflow-wrap:anywhere}
+pre{overflow:auto;background:#112f48;color:#eef8ff;border-radius:9px;padding:17px 20px;line-height:1.8}pre code{font-size:14px;background:none;padding:0;color:inherit}
+figure{margin:25px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.zoom{display:block;position:relative;width:100%;border:0;background:white;padding:0;cursor:zoom-in}
+img{width:100%;height:auto;display:block}
+dialog{padding:0;max-width:96vw;max-height:95vh;border:0;border-radius:10px;overflow:auto}
+dialog::backdrop{background:#06182fbc}
+dialog img{width:min(1350px,94vw);min-width:800px}
+dialog button{position:sticky;top:0;left:0;display:block;width:100%;border:0;background:var(--ink);color:white;text-align:right;padding:7px 18px;font-size:14px}
+footer{margin-top:34px;border-top:1px solid var(--line);padding-top:16px;font-size:14px;color:var(--muted);display:flex;justify-content:space-between}
+@media(max-width:960px){.layout{display:block}#menu{display:inline-block}nav{display:none;position:fixed;inset:var(--top) 0 auto;background:#fff;padding:15px 5vw;z-index:4;box-shadow:0 20px 30px #102e4820}nav.open{display:block}main{margin:auto;padding-top:28px}}
+@media(max-width:620px){body{font-size:15px}.bar small{display:none}.brand{font-size:16px}.tool{padding:3px 9px}.bar{gap:3px}h1{font-size:26px;word-break:keep-all;text-wrap:wrap}.grid:has(th:nth-child(2)):not(:has(th:nth-child(3))) table{min-width:0;width:100%}.grid:has(th:nth-child(2)):not(:has(th:nth-child(3))) td:first-child{min-width:0;width:30%;white-space:normal}.grid:has(th:nth-child(3))::before{content:'左右滑动查看完整表格';display:block;color:var(--muted);padding:5px 10px;font-size:12px}h2{font-size:22px}h3{font-size:18px}h1+p{font-size:16px}.grid{border-radius:6px}th,td{padding:9px 11px}table{font-size:14px}figure{margin:17px 0}.layout,.bar{padding:0 5vw}}
+@page{size:A4;margin:17mm}
+@media print{header,nav,footer,dialog{display:none!important}.layout,main{display:block;margin:0;padding:0;max-width:none}body{color:#000;font-size:10.5pt;line-height:1.56}h1{font-size:22pt}h1+p{font-size:11pt}h2,h3{break-after:avoid;margin:18pt 0 8pt;padding:0;border:0}h2{font-size:16pt}h3{font-size:13pt}.grid{overflow:visible;border-radius:0}table{font-size:9pt;line-height:1.5;min-width:0}th,td{padding:5pt}figure,pre,tr{break-inside:avoid}figure{margin:10pt auto;max-width:94%}pre{white-space:pre-wrap;color:#111;background:#f3f6f9}pre code{font-size:9pt}thead{display:table-header-group}}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:20px;list-style:none;padding:0;margin:20px 0}
+.flow li{position:relative;background:#f1f5fa;border-radius:8px;padding:12px 10px;margin:0}
+.flow li:not(:last-child)::after{content:"→";position:absolute;left:calc(100% + 2px);top:35%;color:#55768c}
+.flow span,.flow small{display:block;font-size:13px;color:var(--muted)}
+.flow b{display:block;margin:3px 0;font-size:16px}
+.flow .active{background:#e4f6f1;box-shadow:inset 0 0 0 1px #70bdac;color:#005c55}
+.flow .active span{color:#006c63;font-weight:650}
+.hint{padding:12px 17px;border-left:4px solid var(--sea);background:#f0f9f7;margin:16px 0}
+.meta{font-size:14px;color:var(--muted)}
+.grid:first-of-type td:first-child{white-space:normal}
+table:has(th:nth-child(4)) td:nth-child(2),table:has(th:nth-child(4)) td:nth-child(3){white-space:normal}
+td code{font-size:13px}main a{overflow-wrap:anywhere}
+details{margin:14px 0;border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+summary{cursor:pointer;font-weight:600;color:var(--blue)}
+details pre{white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:5px}
+@media(max-width:1160px){.flow{gap:15px}.flow b{font-size:14px}.flow li{padding:9px 7px}.flow li:not(:last-child)::after{left:100%;font-size:13px}}
+@media(max-width:730px){.flow{grid-template-columns:1fr;gap:0}.flow li{display:flex;gap:12px;align-items:center;border-radius:0;padding:7px 10px;border-bottom:1px solid var(--line)}.flow b{font-size:15px}.flow li:not(:last-child)::after{content:none}.flow span{min-width:25px}.flow small{margin-left:auto}.meta{font-size:13px}h1{word-break:normal}}
+@media print{.flow{break-inside:avoid}.flow li{border:1px solid var(--line)}.flow b,.flow small,.flow span{font-size:9pt}.hint{break-inside:avoid}details pre{font-size:9pt;break-inside:auto}.grid{overflow:visible}main{padding:0}table{font-size:9pt}td code{font-size:8pt}tr{break-inside:avoid}body{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<header><div class="bar"><span class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>HyperMulticore</span><small>开发与验收记录</small><div class="actions"><button id="menu" class="tool" aria-expanded="false" aria-controls="toc">目录</button><button class="tool" onclick="window.print()">打印</button></div></div></header>
+<div class="layout">
+<nav id="toc" aria-label="文档目录"><strong>文档目录</strong><a class="l1" href="#overview">进度概览</a>
+<a class="l2" href="#plan">1. 开发流程与交付物</a>
+<a class="l2" href="#groups">2. 基线与测试配置</a>
+<a class="l3" href="#compare">2.1 四组计算路径</a>
+<a class="l3" href="#config">2.2 开跑前需要确认的配置</a>
+<a class="l3" href="#cases">2.3 测试矩阵</a>
+<a class="l2" href="#metrics">3. 采集方法与判断依据</a>
+<a class="l3" href="#accuracy">3.1 训练正确性</a>
+<a class="l3" href="#memory">3.2 峰值显存</a>
+<a class="l3" href="#launch">3.3 Kernel launch 与时间线</a>
+<a class="l3" href="#comm">3.4 词表并行通信</a>
+<a class="l3" href="#timing">3.5 算子与整步性能</a>
+<a class="l2" href="#records">4. 进度与验收记录</a>
+<a class="l3" href="#progress">4.1 开发日志</a>
+<a class="l3" href="#results">4.2 验收对照表</a>
+<a class="l3" href="#evidence">4.3 每次运行的归档模板</a></nav>
+<main>
+<h1 id="overview">MegaLMHead Benchmark 与开发进度</h1>
+<p><strong>当前阶段</strong>　开发前的基线准备。已核对设计方案和本地 PyTorch 原型，目标模型、验收设备与通过标准待确认。当前没有目标 NPU 的实测结果。</p>
+<div class="meta">记录日期　2026-12-17　·　代码分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html#section-4">方案设计与验收依据</a></div>
+<ol class="flow" aria-label="开发流程"><li class="active" aria-current="step"><span>01</span><b>基线准备</b><small>当前阶段</small></li><li><span>02</span><b>基线采集</b><small>待运行</small></li><li><span>03</span><b>融合开发</b><small>待实施</small></li><li><span>04</span><b>精度与调优</b><small>待验证</small></li><li><span>05</span><b>模型验收</b><small>待评审</small></li></ol>
+<div class="hint"><strong>下一步</strong>　定位目标模型当前的输出投影、词表并行交叉熵和梯度同步入口。固定一组可复现的训练输入，先采集现有路径的训练结果、峰值显存、耗时和 timeline。<a href="#records">查看进度记录</a></div>
+<h2 id="plan">1. 开发流程与交付物</h2>
+<div class="grid"><table><thead><tr><th scope="col">阶段</th><th scope="col">主要工作</th><th scope="col">完成依据</th></tr></thead><tbody>
+<tr><td>01　基线准备</td><td>确认模型、设备、并行布局和验收标准。统一测试入口、输入生成方式和结果格式</td><td>能从指定代码版本与配置重建同一组输入和初始参数</td></tr>
+<tr><td>02　基线采集</td><td>运行 FP32 参考计算和现有训练路径。分别采集精度、显存、计时和 profiling 数据</td><td>基线可重复，原始数据可追溯，已定位显存峰值及主要等待区间</td></tr>
+<tr><td>03　融合开发</td><td>实现分块输出投影、词表并行 CE、反向重算与梯度累加。接入模型已有权重和 autograd</td><td>前向、反向及参数更新可运行，算子边界与通信顺序可核对</td></tr>
+<tr><td>04　精度与调优</td><td>先对照训练结果，再调整块长、task 编排和 buffer 复用。每次仅改变一项配置</td><td>正确性通过，能解释显存、计算、通信和提交开销的变化</td></tr>
+<tr><td>05　模型验收</td><td>在目标模型上成对重跑原路径和融合路径，检查多步训练与性能</td><td>提交复现材料、对比结果和异常说明，按预先约定的阈值判定</td></tr>
+</tbody></table></div>
+<h2 id="groups">2. 基线与测试配置</h2>
+<h3 id="compare">2.1 四组计算路径</h3>
+<p><strong>精度对照使用完整词表的 FP32 计算，性能对照使用目标模型当前的训练路径。</strong> 另保留 PyTorch 分块原型，辅助判断分块和调度各自带来的影响。</p>
+<div class="grid"><table><thead><tr><th scope="col">计算路径</th><th scope="col">验证问题</th><th scope="col">使用范围</th></tr></thead><tbody>
+<tr><td>FP32 Reference</td><td>每个位置的 loss、dX、本卡 dW 及参数更新是否正确</td><td>用能容纳完整词表的小规模输入计算参考值</td></tr>
+<tr><td>现有 LMHead</td><td>目标模型实际占用多少显存，时间花在哪里</td><td>锁定当前输出投影、CE、通信、反向和 optimizer 实现，作为最终性能基线</td></tr>
+<tr><td>PyTorch 分块原型</td><td>同一实现改变块长后，临时显存和通信次数如何变化</td><td>先比较整块与分块。跨实现对比时同时核对重算、精度和归约策略</td></tr>
+<tr><td>MegaLMHead</td><td>融合实现能否在精度和耗时预算内降低峰值显存</td><td>复用同一输入、权重、设备和并行配置，与现有路径做算子级和模型级对照</td></tr>
+</tbody></table></div>
+<p>若原型与融合实现同时改变通信次数、算子调度和重算策略，两者的耗时差只能说明组合效果。单独评估 kernel launch 收益时，需固定其他条件并结合 timeline 分析。</p>
+<h3 id="config">2.2 开跑前需要确认的配置</h3>
+<div class="grid"><table><thead><tr><th scope="col">项目</th><th scope="col">需要记录的内容</th><th scope="col">当前状态</th></tr></thead><tbody>
+<tr><td>模型与调用路径</td><td>模型、训练仓库及 commit、配置文件、LMHead 与 CE 入口、权重共享、loss 汇总方式</td><td>待确认</td></tr>
+<tr><td>硬件与软件</td><td>Ascend NPU 型号、卡数、节点拓扑、驱动、固件、CANN、HCCL、PyTorch、torch_npu 版本</td><td>待确认</td></tr>
+<tr><td>训练配置</td><td>批大小、序列长度、词表及隐藏维度、dtype、词表并行组、数据并行、梯度累积、optimizer、执行模式</td><td>待确认</td></tr>
+<tr><td>验收标准</td><td>分 dtype 的精度容差、显存预算、可接受的 step time 变化、最低吞吐和连续训练步数</td><td>待评审约定</td></tr>
+</tbody></table></div>
+<h3 id="cases">2.3 测试矩阵</h3>
+<p>优先采集一组真实训练配置，再围绕单个变量补充测试。T 为展平后的 token 数，H 为隐藏维度，V 为全局词表大小，P 为词表并行组大小，C 为每块最多处理的 token 数。</p>
+<div class="grid"><table><thead><tr><th scope="col">用例</th><th scope="col">执行方式</th><th scope="col">主要观察项</th></tr></thead><tbody>
+<tr><td>小规模正确性</td><td>单卡和多卡，完整词表可放入显存。覆盖分片边界、尾块、空输入和部分或全部忽略的标签</td><td>FP32 参考误差、BF16 舍入、梯度归属及异常值</td></tr>
+<tr><td>真实训练配置</td><td>相同 checkpoint、数据顺序和并行布局，对照完整训练步</td><td>最慢 rank 耗时、有效吞吐、峰值显存和多步 loss</td></tr>
+<tr><td>长序列与大词表</td><td>分别增加 T 或 V，记录两条路径都能运行的最大规模及各自的容量上限</td><td>首次 OOM 的配置及阶段、临时张量峰值</td></tr>
+<tr><td>词表并行</td><td>固定全局输入和 V，改变 P，保证 V 能被 P 整除</td><td>各 rank 的 loss、dX、dW 分片、通信量与等待</td></tr>
+<tr><td>块长扫描</td><td>固定 T、H、V 和 P，仅改变 C，记录 N = ceil(T / C)</td><td>峰值、GEMM 利用率、launch 次数与通信次数</td></tr>
+</tbody></table></div>
+<p><strong>假设的候选参数</strong>　T 可取 1024、4096、8192、16384，H 可取 4096、7168，V 可取 65536、131072，P 可取 1、2、4、8，C 可取 128、256、512、1024。按设备资源和目标模型选取代表性组合，另选 T 不能被 C 整除的输入验证尾块。</p>
+<h2 id="metrics">3. 采集方法与判断依据</h2>
+<h3 id="accuracy">3.1 训练正确性</h3>
+<p>固定 X、W、labels 和上游梯度 g，保存输入或可复现的生成脚本、种子及校验值。从同一初始权重与 optimizer 状态分别运行各路径。小规模用例保留 FP32 完整词表的输出，按 rank 切分参考 dW 后再对照。</p>
+<div class="grid"><table><thead><tr><th scope="col">检查项</th><th scope="col">记录与判定</th></tr></thead><tbody>
+<tr><td>前向</td><td>对比 per-token loss、忽略位置和汇总后的 loss。核对有效 token 数及分母，全忽略时单独记录汇总规则</td></tr>
+<tr><td>反向</td><td>对比 dX 和本地 dW，覆盖非均匀 g、极端 logits、仅对 X 或 W 求导。确认 dX 没有重复归约</td></tr>
+<tr><td>参数更新</td><td>使用一致的学习率、梯度裁剪和 optimizer 配置，核对更新后的参数及连续多步 loss，检查共享权重是否重复更新</td></tr>
+<tr><td>误差</td><td>记录最大绝对误差、相对误差、超差位置及 NaN/Inf。按预先约定的 atol、rtol 判定，另用相同 BF16 舍入顺序定位误差来源</td></tr>
+</tbody></table></div>
+<h3 id="memory">3.2 峰值显存</h3>
+<p>预热后同步设备，记录进入测量区间时的 allocated 与 reserved，重置峰值统计。区间结束后再次同步，逐 rank 保存峰值。前向、反向和整步分别采集，整步测量过程中保持峰值计数连续。</p>
+<div class="grid"><table><thead><tr><th scope="col">指标</th><th scope="col">统计口径</th></tr></thead><tbody>
+<tr><td>整步峰值（MiB）</td><td>从前向开始到 optimizer 更新完成，分别报告各 rank 的峰值及最大值。allocated 与 reserved 单独列出</td></tr>
+<tr><td>阶段增量（MiB）</td><td>阶段内最大 allocated 减去该阶段起点的 allocated。反向开始时保留前向所需状态，避免相加各阶段增量</td></tr>
+<tr><td>张量生命周期</td><td>关联峰值时刻的 logits、dlogits、行统计量、workspace、FP32 dW 累加区和 BF16 转换结果，检查是否同时存活</td></tr>
+</tbody></table></div>
+<p>单份临时张量的容量由 T × (V / P) × 每元素字节数降至 min(T, C) × (V / P) × 每元素字节数。整步节省量以实测峰值差为准。参见<a href="mega_lm_head_design.html#section-2-1">显存估算</a>。</p>
+<h3 id="launch">3.3 Kernel launch 与时间线</h3>
+<p>独立采集稳定训练步的 Host 和 NPU timeline，对齐前向、反向及通信区间。统计 Host 提交次数与耗时、设备 kernel 数量和执行时长、相邻 kernel 的间隙及设备空闲时间。多 stream 并发时检查重叠区间，区分 Host 等待、数据依赖和通信等待。</p>
+<div class="grid"><table><thead><tr><th scope="col">范围</th><th scope="col">需要核对的事件</th></tr></thead><tbody>
+<tr><td>megakernel 内</td><td>前向的分块 GEMM 与行统计，反向的 logits 重算、dlogits、dX 和 dW 计算。记录 task 数量及实际 launch 次数</td></tr>
+<tr><td>megakernel 外</td><td>HCCL、统计量重标定和打包、逐行 loss 以及独立的清零和 dtype 转换。对照 Host 调用与设备实际执行的 kernel</td></tr>
+<tr><td>块长扫描</td><td>设计目标为每个 rank 前向、反向各启动一次 megakernel。若启动次数随 N 增加，检查 plan 容量、尾块处理和 Host 循环</td></tr>
+</tbody></table></div>
+<p>一次 HCCL 调用可能对应多个设备 kernel。分别报告通信调用、计算 kernel 和通信 kernel，避免重复计数。launch 次数减少后，还需核对 Host 耗时和关键路径上的空闲区间。</p>
+<h3 id="comm">3.4 词表并行通信</h3>
+<p>下表是多卡、非空输入、同时计算 dX 与 dW 时的设计目标。T 和 H 对应每个 rank 的输入，字节数按逻辑输入计算。实际链路流量和通信耗时需另行测量。</p>
+<div class="grid"><table><thead><tr><th scope="col">操作</th><th scope="col">逻辑输入</th><th scope="col">调用目标</th><th scope="col">用途</th></tr></thead><tbody>
+<tr><td>前向 AllReduce MAX</td><td>[T]，FP32</td><td>1 次</td><td>获得全局行最大值</td></tr>
+<tr><td>前向 AllReduce SUM</td><td>[2, T]，FP32</td><td>1 次</td><td>合并指数和与平移后的目标 logit</td></tr>
+<tr><td>反向 AllReduce SUM</td><td>[T, H]，BF16</td><td>1 次</td><td>归约各词表分片对 dX 的贡献</td></tr>
+</tbody></table></div>
+<p><strong>按块长验证调用次数</strong>　假设 T = 8192，C 分别为 1024、256、128，则 N 分别为 8、32、64。按原型的 2N + 1 推算，集合通信分别为 17、65、129 次。融合设计目标均为 3 次。上述数字为推导值，现有模型的调用次数需实测。</p>
+<p>单卡跳过跨卡归约，仅求 dW 时省去 dX 通信。逐 rank 记录 HCCL 次数、逻辑输入字节数、耗时和未被计算覆盖的等待。若现有路径已经整批归约，单独核对通信重叠变化。</p>
+<h3 id="timing">3.5 算子与整步性能</h3>
+<p><strong>算子级</strong>　固定输入，分别测量输出投影、CE 和梯度计算的整体前向与反向耗时，包含相应的词表组通信。对比现有路径和融合路径，单独分析重算 logits 增加的 GEMM 开销。</p>
+<p><strong>模型级</strong>　固定数据加载边界、梯度累积步数和更新频率。先 warmup，再关闭 profiling 重复测量。两条路径使用相同的计时边界和设备同步方式，避免将异步提交耗时当成设备完成耗时。</p>
+<p>每步取各 rank 耗时的最大值，再对各步统计中位数与 P95。有效吞吐量为全局有效 token 数除以对应的墙钟时间，同一词表并行组内重复的 token 只统计一次。若基线 OOM，单列容量收益，仅在双方都能运行的配置上报告耗时差。</p>
+<h2 id="records">4. 进度与验收记录</h2>
+<h3 id="progress">4.1 开发日志</h3>
+<div class="grid"><table><thead><tr><th scope="col">日期</th><th scope="col">进展与证据</th><th scope="col">后续工作</th></tr></thead><tbody>
+<tr><td>2026-12-17</td><td>核对<a href="mega_lm_head_design.html">融合算子设计</a>和开发分支。设计文档版本 <a href="https://github.com/PlutoWangVip/hyper-parallel-docs/commit/9d29babeb99f06c5f2d6cb4f39a03ece351eb447">9d29bab</a>，HyperMulticore 的 megalmhead 分支起点 <a href="https://github.com/PlutoWangVip/hyper-multicore/tree/2ebbd58db1bdfc57012664342e118b24ad0ea082">2ebbd58</a></td><td>确定目标训练仓库、设备和对照配置</td></tr>
+<tr><td>2026-12-17</td><td>检查独立工作区 codex/mega-lm-head 中的 PyTorch 原型和测试源码，整理本页采集与验收方法。尚未采集目标 NPU 基线</td><td>复用已有正确性检查，补充真实模型入口、分阶段显存、计时及 profiling 采集</td></tr>
+</tbody></table></div>
+<details><summary>查看已核对的原型测试与适用范围</summary>
+<p>原型改动保存在独立工作区，未合入上述开发分支。下列记录仅反映源码中的检查逻辑，运行结果待补充。</p>
+<div class="grid"><table><thead><tr><th scope="col">原型源码</th><th scope="col">已有检查</th></tr></thead><tbody>
+<tr><td><code>tests/common/multicore/lm_head_reference.py</code></td><td>check_training 对照完整词表的交叉熵、dX、本地 dW 和 SGD 更新，覆盖分片边界、非均匀 g 和尾块</td></tr>
+<tr><td><code>tests/ut/modules/test_mega_lm_head.py</code></td><td>训练、空输入和非法输入检查</td></tr>
+<tr><td><code>tests/torch/test_mega_lm_head.py</code></td><td>启动双 rank 测试</td></tr>
+<tr><td><code>tests/torch/_test_mega_lm_head.py</code></td><td>在同一组输入下比较块长 2048 与 128 的前向加反向 allocated 峰值增量。测量区间未包含 optimizer 更新</td></tr>
+</tbody></table></div>
+</details>
+<h3 id="results">4.2 验收对照表</h3>
+<p>每组配置使用独立的运行编号，表中两列应关联同一批输入与初始参数。精度列填写相对参考值的误差，性能列记录实测值。尚无运行数据时保留“待测”。</p>
+<div class="grid"><table><thead><tr><th scope="col">评审指标</th><th scope="col">现有路径</th><th scope="col">MegaLMHead</th><th scope="col">判断依据</th></tr></thead><tbody>
+<tr><td>运行编号</td><td>待采集</td><td>待采集</td><td>核对版本、输入与配置</td></tr>
+<tr><td>loss、dX、本地 dW</td><td>待测</td><td>待测</td><td>各自对照 FP32，分别报告误差</td></tr>
+<tr><td>参数更新与多步 loss</td><td>待测</td><td>待测</td><td>数值容差与训练稳定性</td></tr>
+<tr><td>前向 / 反向峰值（MiB）</td><td>待测</td><td>待测</td><td>分阶段定位临时存储</td></tr>
+<tr><td>整步峰值（MiB）</td><td>待测</td><td>待测</td><td>最大 allocated、reserved 及峰值 rank</td></tr>
+<tr><td>Host 提交（次、μs）</td><td>待测</td><td>待测</td><td>独立记录 megakernel 和其他提交</td></tr>
+<tr><td>设备 kernel 与空闲</td><td>待测</td><td>待测</td><td>计算及通信 kernel 数、关键路径间隙（μs）</td></tr>
+<tr><td>HCCL（次、MiB、ms）</td><td>待测</td><td>待测</td><td>按操作和阶段拆分，注明未覆盖的等待时间</td></tr>
+<tr><td>算子前向 / 反向（ms）</td><td>待测</td><td>待测</td><td>相同计算与通信边界</td></tr>
+<tr><td>整步中位数 / P95（ms）</td><td>待测</td><td>待测</td><td>按每步最慢 rank 统计</td></tr>
+<tr><td>吞吐量（有效 token/s）</td><td>待测</td><td>待测</td><td>按全局有效 token 计数</td></tr>
+</tbody></table></div>
+<p><strong>结果计算</strong>　耗时与显存降幅为（基线值 − 融合值）/ 基线值，吞吐增幅为（融合值 − 基线值）/ 基线值。基线为零或运行失败时标为不适用，并记录原因。</p>
+<h3 id="evidence">4.3 每次运行的归档模板</h3>
+<p>新运行在开发日志中追加日期、运行编号、变更和结论，关联以下信息及原始产物。保留失败和 OOM 记录，复测时另建运行编号。页面随文档仓库提交更新。</p>
+<pre><code>日期 / 运行编号 / 执行人
+<p>代码仓库、分支、commit、未提交差异 / 测试入口与完整命令</p>
+<p>模型配置 / checkpoint 标识 / 输入校验值 / 随机种子</p>
+<p>NPU 型号与拓扑 / 软件版本 / 并行组 / dtype / T、H、V、P、C</p>
+<p>计时范围 / warmup 步数 / 采样步数 / 重复轮次 / 同步方式</p>
+<p>数值容差 / 显存预算 / 耗时与吞吐目标</p>
+<p>真实退出码 / 各 rank 日志 / 逐步耗时 / 显存快照 / timeline 路径</p>
+<p>参考与对照运行编号 / 结果摘要 / 异常原因 / 后续动作</code></pre></p>
+<div class="hint"><strong>验收结论待定</strong>　先验证训练结果，再确认峰值显存和整步性能达到约定目标。孤立的 buffer 缩减、launch 次数或原型测试无法单独证明模型级收益。</div>
+<footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
+</main></div>
+
+<script>
+const toc=document.querySelector('nav'),menu=document.querySelector('#menu');
+function toggle(open){toc.classList.toggle('open',open);menu.setAttribute('aria-expanded',String(open))}
+menu.onclick=()=>toggle(!toc.classList.contains('open'));
+toc.onclick=()=>toggle(false);
+document.querySelector('main').addEventListener('click',()=>toggle(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')toggle(false)});
+const headings=Array.from(document.querySelectorAll('h1,h2,h3')),links=Array.from(toc.querySelectorAll('a'));
+let last=-1;
+function current(){
+let i=0;headings.forEach((el,n)=>{if(el.getBoundingClientRect().top<110)i=n});
+if(window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-3)i=headings.length-1;
+if(last!==i){links.forEach(a=>a.removeAttribute('aria-current'));links[i].setAttribute('aria-current','location');last=i}
+}
+current();window.addEventListener('scroll',current,{passive:true});
+window.addEventListener('beforeprint',()=>{document.querySelectorAll('details:not([open])').forEach(e=>{e.dataset.print='true';e.open=true})});
+window.addEventListener('afterprint',()=>{document.querySelectorAll('details[data-print]').forEach(e=>{delete e.dataset.print;e.open=false})});
+</script>
+</body>
+</html>
