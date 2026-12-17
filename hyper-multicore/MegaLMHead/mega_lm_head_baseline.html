@@ -114,6 +114,13 @@ main .num td:first-child,main .num th:first-child{text-align:left}
 .lane span:not(:last-child)::after{content:"→";position:absolute;right:-16px;color:#53687c;top:50%;transform:translateY(-50%)}
 @media screen and (max-width:720px),screen and (min-width:961px) and (max-width:1110px){.paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.lane{grid-template-columns:1fr;grid-template-rows:auto repeat(4,1fr);padding:10px;gap:16px;font-size:13px}.lane+.lane{border:0}.paths figcaption{grid-column:1/-1}.lane span:not(:last-child)::after{content:"↓";top:auto;bottom:-18px;right:50%;transform:translateX(50%)}}
 @media print{.lane{font-size:9pt;padding:8px;gap:16px}.lane span{padding:6px 2px}}
+.ce-flow>div{display:grid;grid-template-columns:100px 1fr;gap:12px;padding:13px 17px;align-items:baseline;font-size:15px}
+.ce-flow>div+div{border-top:1px solid var(--line)}
+.ce-flow b{color:var(--blue)}.ce-flow strong{color:var(--sea)}
+.ce-math{font:18px/2 Cambria,Georgia,serif;background:#edf5fb;border-radius:8px;padding:13px 20px;color:var(--ink);break-inside:avoid}
+.ce-source{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:620px){.ce-flow>div{grid-template-columns:1fr;gap:3px}.ce-math{font-size:16px}.ce-source code{font-size:12px}}
+@media print{.ce-flow>div{padding:6px 10px;font-size:10pt}.ce-source code{font-size:8.5pt}.ce-math{font-size:12pt}}
 </style>
 </head>
 <body>
@@ -128,6 +135,10 @@ main .num td:first-child,main .num th:first-child{text-align:left}
 <a class="l3" href="#accuracy">3.2 回放精度</a>
 <a class="l2" href="#launch">4. Kernel Launch 与通信</a>
 <a class="l3" href="#launch-path">4.1 单卡与双卡的计算路径</a>
+<a class="l4" href="#single-ce">4.1.1 单卡 12 次提交</a>
+<a class="l4" href="#parallel-ce">4.1.2 双卡全局归一化</a>
+<a class="l4" href="#ce-source">4.1.3 源码与计算步骤</a>
+<a class="l4" href="#ce-trace">4.1.4 Profiler 任务对照</a>
 <a class="l3" href="#launch-rank">4.2 两个 rank 的提交差异</a>
 <a class="l2" href="#implications">5. 对融合设计的启示</a>
 <a class="l2" href="#archive">6. 复测与原始记录</a></nav>
@@ -213,25 +224,86 @@ main .num td:first-child,main .num th:first-child{text-align:left}
 <div class="lane"><b>双卡 TP2<small>每个 rank</small></b><span>本地投影<br>64640 列</span><span class="comm">全局最大值与指数和<br>两次 AllReduce</span><span class="comm">筛选本地标签<br>归约局部损失</span><span class="comm">本地反向与 dW<br>归约 dX</span></div>
 <figcaption>图 5　同一批 token 的两条计算路径。橙色标出需要跨卡协作的阶段，每个方框可以包含多次 Kernel Launch。</figcaption></figure>
 <p>本次使用 <strong>Eager（即时执行）</strong>，训练配置为 <code>compile.enabled=false</code>，独立回放也直接调用 PyTorch 算子。框架按程序调用顺序调度运算。单个算子内部仍可以融合多项计算，Python 调用次数与设备 Kernel 数量并不一一对应。</p>
-<ul>
-<li><strong>单卡归一化。</strong>每个 token 的全部 logits 在同一张卡上。Profiler 只记录到一次 LogSoftmaxV2，求最大值、减最大值、取指数、求和与取对数都在这一算子内完成。NLLLoss 和二者的反向各有独立记录。</li>
-<li><strong>双卡归一化。</strong>每张卡只看到半个词表。先对本地最大值做 AllReduce MAX，再减去全局最大值、取指数并求本地和，随后做 AllReduce SUM 得到全局分母。当前实现把这些步骤写成多个张量运算，Trace 中分别出现 Sub、Exp、ReduceSum 和 Log 等任务。</li>
-<li><strong>损失与梯度。</strong>各卡按标签归属提取目标项，归约局部损失。反向在本卡计算 dLogits 和 dW，并将各分片对 dX 的贡献相加。本次回放中这两次归约加上归一化的两次归约，共有 4 次算法所需的 AllReduce。Profiler 还覆盖了一次计时屏障。</li>
-</ul>
+<h4 id="single-ce">4.1.1 单卡的 12 次 Launch 用在哪里？</h4>
+<p>单卡投影得到形状为 <code>[2048, 129280]</code> 的完整 logits（省略大小为 1 的 batch 维）。每行包含一个 token 在整个词表上的输出，因此可以直接调用 PyTorch 的 <code>cross_entropy</code>。下表按功能汇总这一次前反向的设备记录。</p>
+<div class="grid"><table><thead><tr><th scope="col">Kernel</th><th scope="col">次数</th><th scope="col">在本次回放中的作用</th></tr></thead><tbody>
+<tr><td>MatMulV3</td><td>3</td><td>前向计算 XWᵀ，反向分别计算 dX 和 dW</td></tr>
+<tr><td>Cast</td><td>2</td><td>在 BF16 投影与 FP32 交叉熵之间转换数据类型</td></tr>
+<tr><td>OnesLike</td><td>2</td><td>生成辅助张量</td></tr>
+<tr><td>LogSoftmaxV2</td><td>1</td><td>沿完整词表计算每个 token 的对数概率</td></tr>
+<tr><td>NLLLoss</td><td>1</td><td>取出目标标签对应的对数概率，取负并求平均</td></tr>
+<tr><td>NLLLossGrad</td><td>1</td><td>将损失梯度传回目标列</td></tr>
+<tr><td>LogSoftmaxGrad</td><td>1</td><td>由对数概率的梯度计算 dLogits</td></tr>
+<tr><td>Transpose</td><td>1</td><td>调整张量维度顺序</td></tr>
+<tr><td><strong>合计</strong></td><td><strong>12</strong></td><td>3 次矩阵乘法、4 次交叉熵相关计算、5 次辅助操作</td></tr>
+</tbody></table></div>
+<figure class="ce-flow">
+<div><b>前向</b><span>MatMul → 完整 logits → Cast → <strong>LogSoftmaxV2 → NLLLoss</strong> → Loss</span></div>
+<div><b>反向</b><span>上游梯度 → <strong>NLLLossGrad → LogSoftmaxGrad</strong> → dLogits → 两次 MatMul，分别得到 dX 和 dW</span></div>
+<figcaption>图 6　单卡计算主线。为突出交叉熵前后向，省略部分辅助操作。</figcaption></figure>
+<p>以 LogSoftmax 为例，按数学步骤展开，需要依次求行最大值、减去最大值、取指数、求和、取对数，再做减法。这些步骤在单卡 Trace 中合为 <strong>1 次 LogSoftmaxV2</strong>。所以，即使框架按 Eager 方式执行，Host 也不需要逐项提交这几步计算。</p>
+<h4 id="parallel-ce">4.1.2 双卡为什么要分两次做全局归一化？</h4>
+<p>双卡处理相同的 2048 个 token，但沿词表维切分权重。每个 rank 得到 <code>[2048, 64640]</code> 的局部 logits。对任意一个 token，记第 i 列的值为 z<sub>i</sub>，稳定的 Softmax 计算如下。</p>
+<div class="ce-math" aria-label="对整个词表求最大值和指数和，计算每一列的概率与对数概率">
+<div>m = max<sub>j ∈ V</sub> z<sub>j</sub>　　S = ∑<sub>j ∈ V</sub> exp(z<sub>j</sub> − m)</div>
+<div>P<sub>i</sub> = exp(z<sub>i</sub> − m) / S　　log P<sub>i</sub> = z<sub>i</sub> − m − log S</div>
+</div>
+<p>这里的 V 包含全部 129280 个词表位置。若两张卡各自做一次完整的本地 Softmax，每个分片的概率和都会等于 1，拼起来就变成 2。要让整行概率和等于 1，当前实现需要让两卡使用相同的最大值 m 和分母 S。</p>
+<figure class="ce-flow">
+<div><b>① 求 m</b><span>各卡求本地最大值 → <strong>AllReduce MAX</strong> → 共享每行的全局最大值 m</span></div>
+<div><b>② 求 S</b><span>本地减 m → Exp → ReduceSum → <strong>AllReduce SUM</strong> → 共享每行的全局指数和 S</span></div>
+<div><b>③ 求 Loss</b><span>计算本地 log P → 筛选本卡标签 → 提取目标列并累加负对数概率 → <strong>AllReduce SUM</strong> → 除以有效标签数</span></div>
+<div><b>④ 求梯度</b><span>计算本地 dLogits → 分别计算本地 dW 与部分 dX → 仅对 dX 做 <strong>AllReduce SUM</strong></span></div>
+<figcaption>图 7　双卡回放的 4 次算法归约。前两次交换每个 token 的统计量，无需把两份 logits 拼回完整词表。</figcaption></figure>
+<p>每个标签只属于一个词表分片，因此只有对应的 rank 能取到目标列。反向时，dW 的每个分片对应不同的词表行，可以留在本卡。两张卡对同一份 X 分别算出了部分梯度，必须相加才能得到完整 dX。</p>
+<h4 id="ce-source">4.1.3 从 HyperParallel 源码看算子如何拆分</h4>
+<p>在本次回放使用的 HyperParallel <code>1cf46869</code> 中，<code>vocab_parallel_cross_entropy_local</code> 调用分布式交叉熵实现。以下摘自 <code>hyper_parallel/components/losses/_vocab_parallel_cross_entropy.py</code> 的 <code>distributed_log_softmax()</code>（第 169–182 行），对应图 7 的前两次归约。</p>
+<pre class="ce-source"><code>max_local = logits_local.max(dim=dim, keepdim=True).values
+group = mesh.get_group(mesh_dim)
+max_global = _differentiable_all_reduce(max_local, op="max", group=group)
+
+exp_local = (logits_local - max_global).exp()
+sum_local = exp_local.sum(dim=dim, keepdim=True)
+sum_global = _differentiable_all_reduce(sum_local, op="sum", group=group)
+
+log_softmax = logits_local - max_global - sum_global.log()
+return log_softmax</code></pre>
+<p>注意两次归约之间的数据依赖。先拿到 <code>max_global</code>，才能计算各卡的 <code>exp_local</code>。再拿到 <code>sum_global</code>，才能得到本地每列的对数概率。当前 Eager 路径会分别调度多项本地运算，通信之外也会增加 Launch。</p>
+<div class="grid"><table><thead><tr><th scope="col">计算步骤</th><th scope="col">单卡完整词表</th><th scope="col">双卡词表并行（每个 rank）</th></tr></thead><tbody>
+<tr><td>最大值</td><td>LogSoftmaxV2 内部</td><td>本地求最大值，再做 AllReduce MAX</td></tr>
+<tr><td>减最大值、取指数</td><td>LogSoftmaxV2 内部</td><td>Sub、Exp</td></tr>
+<tr><td>指数求和</td><td>LogSoftmaxV2 内部</td><td>ReduceSum，再做 AllReduce SUM</td></tr>
+<tr><td>计算对数概率</td><td>LogSoftmaxV2 内部</td><td>Log 和减法运算</td></tr>
+<tr><td>目标列与损失</td><td>NLLLoss</td><td>判断标签归属、索引目标列、归约损失并归一化</td></tr>
+<tr><td>交叉熵反向</td><td>NLLLossGrad、LogSoftmaxGrad</td><td>恢复本地概率、乘上游梯度、按标签修正目标列</td></tr>
+<tr><td>投影反向</td><td>两次 MatMul</td><td>两次本地 MatMul，额外归约 dX</td></tr>
+</tbody></table></div>
+<h4 id="ce-trace">4.1.4 Profiler 里实际多出了哪些任务？</h4>
+<p>下表来自同一轮前反向的 <code>kernel_details.csv</code>。按设备任务类型统计，主表的 12、70、49 则按 Host 侧 AscendCL Launch API 统计。只有本次单卡的两种计数恰好相同。</p>
+<div class="grid"><table class="num"><thead><tr><th scope="col">设备任务类型</th><th scope="col">单卡</th><th scope="col">双卡 R0</th><th scope="col">双卡 R1</th></tr></thead><tbody>
+<tr><td>MatMulV3</td><td>3</td><td>3</td><td>3</td></tr>
+<tr><td>LogSoftmaxV2、LogSoftmaxGrad</td><td>2</td><td>0</td><td>0</td></tr>
+<tr><td>NLLLoss、NLLLossGrad</td><td>2</td><td>0</td><td>0</td></tr>
+<tr><td>Cast</td><td>2</td><td>8</td><td>6</td></tr>
+<tr><td>ArgMaxWithValue</td><td>0</td><td>1</td><td>1</td></tr>
+<tr><td>Sub</td><td>0</td><td>5</td><td>4</td></tr>
+<tr><td>Exp</td><td>0</td><td>2</td><td>2</td></tr>
+<tr><td>ReduceSum</td><td>0</td><td>4</td><td>2</td></tr>
+<tr><td>Log</td><td>0</td><td>1</td><td>1</td></tr>
+<tr><td>LogicalAnd</td><td>0</td><td>4</td><td>4</td></tr>
+<tr><td>NonZero</td><td>0</td><td>5</td><td>0</td></tr>
+<tr><td>Index</td><td>0</td><td>6</td><td>0</td></tr>
+<tr><td>IndexPutV2</td><td>0</td><td>1</td><td>0</td></tr>
+<tr><td>HCCL 相关设备任务</td><td>0</td><td>10</td><td>10</td></tr>
+<tr><td>其他设备任务</td><td>3</td><td>25</td><td>21</td></tr>
+<tr><td><strong>全部设备任务</strong></td><td>12</td><td>75</td><td>54</td></tr>
+</tbody></table></div>
+<p class="note">合并列出的任务类型取次数之和。HCCL 一行包括每个 rank 的 5 条 hcom_allReduce_AicpuKernel 和 5 条 HcclLaunchAicpuKernel，不能据此推断发生了 10 次 AllReduce。“其他设备任务”包含 OnesLike、Transpose 等未单列项。</p>
+<div class="hint"><strong>对照结果</strong>　投影及其反向在三列中都是 3 次 MatMulV3。双卡增加的任务主要来自交叉熵拆分、标签处理和通信。即使暂时去掉 10 条 HCCL 相关设备记录，两个 rank 仍分别有 65 和 44 条设备记录。仅靠减少通信提交，无法消除全部差异。</div>
 <h3 id="launch-rank">4.2 为什么两个 rank 相差 21 次提交？</h3>
 <p>本次 2048 个标签全部在 Rank 0 的词表范围 <code>[0, 64640)</code> 内。Rank 1 负责 <code>[64640, 129280)</code>，没有命中标签。它仍需参与全局归一化和梯度计算，但会跳过部分目标索引操作。</p>
-<div class="grid"><table class="num"><thead><tr><th scope="col">设备任务类型（节选）</th><th scope="col">单卡</th><th scope="col">双卡 R0</th><th scope="col">双卡 R1</th></tr></thead><tbody>
-<tr><td>MatMulV3</td><td>3</td><td>3</td><td>3</td></tr>
-<tr><td>LogSoftmaxV2 / LogSoftmaxGrad</td><td>1 / 1</td><td>0 / 0</td><td>0 / 0</td></tr>
-<tr><td>NLLLoss / NLLLossGrad</td><td>1 / 1</td><td>0 / 0</td><td>0 / 0</td></tr>
-<tr><td>Sub / Exp / ReduceSum</td><td>0 / 0 / 0</td><td>5 / 2 / 4</td><td>4 / 2 / 2</td></tr>
-<tr><td>NonZero / Index / IndexPutV2</td><td>0 / 0 / 0</td><td>5 / 6 / 1</td><td>0 / 0 / 0</td></tr>
-<tr><td>Cast</td><td>2</td><td>8</td><td>6</td></tr>
-<tr><td>HCCL 相关设备任务</td><td>0</td><td>10</td><td>10</td></tr>
-<tr><td><strong>全部设备任务（含未列项）</strong></td><td>12</td><td>75</td><td>54</td></tr>
-</tbody></table></div>
 <p>在 HyperParallel 的 <code>hyper_parallel/components/losses/_vocab_parallel_cross_entropy.py</code> 中，<code>distributed_log_softmax</code> 负责归一化。前向的 <code>target_mask.any()</code> 和反向的 <code>in_vocab_mask.any()</code> 分别决定是否提取目标概率、更新目标位置梯度。</p>
-<p class="note">上表统计设备侧记录。索引类任务只出现在 Rank 0，与源码分支相符。仅凭汇总计数无法把 21 次 Host 提交差值逐项归因。两轮均观察到相同的提交次数，但只覆盖了这一种标签分布。</p>
+<p class="note"><a href="#ce-trace">4.1.4 节</a>中的 NonZero、Index 和 IndexPutV2 只出现在 Rank 0，与源码分支相符。仅凭汇总计数无法把 21 次 Host 提交差值逐项归因。两轮均观察到相同的提交次数，但只覆盖了这一种标签分布。</p>
 <h2 id="implications">5. 对 MegaLMHead 融合设计的启示</h2>
 <p><strong>单卡优先验证显存和数据读写，双卡还要验证提交开销与通信等待。</strong>本轮单卡 12 次 Launch，前反向中位耗时 8.98 ms。双卡每个 rank 提交 70 或 49 次，耗时却为 7.84 ms。词表切分使每卡投影列数减半，因此不能单凭 Launch 数量判断运行快慢。</p>
 <div class="grid"><table><thead><tr><th scope="col">优化方向</th><th scope="col">单卡关注点</th><th scope="col">双卡新增关注点</th></tr></thead><tbody>
