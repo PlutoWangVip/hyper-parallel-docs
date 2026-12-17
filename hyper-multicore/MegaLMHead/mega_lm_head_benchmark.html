@@ -108,7 +108,7 @@ nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 3
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
-<p><strong>当前进度　第一步 · 测性能基线</strong>　已选择 HyperParallel 的 DeepSeek V4.1 纯文本示例，准备在 A5 单机 8 卡上试跑。已核对分词器、模型裁剪参数和并行配置，训练环境待配齐，尚无训练实测结果。</p>
+<p><strong>当前进度　第一步 · 已完成双卡基线采集</strong>　DeepSeek V4.1 裁剪模型在 A5 上完成 8 步训练，并使用第 8 步采集的输入完成单卡和双卡 LMHead 回放。详见<a href="mega_lm_head_baseline.html">性能基线报告</a>。正式验收规模待定。</p>
 <div class="meta">更新于 2026-12-17　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <h2 id="plan">1. 整体开发流程</h2>
 <ol class="road" aria-label="从基线采集到最终验收的开发顺序"><li aria-current="step"><div class="phase"><b>01</b>测性能基线</div><div class="nodes"><span>确认模型与配置</span><span>搭建 Benchmark</span><span>运行现有路径</span><span>归档基线数据</span></div></li><li><div class="phase"><b>02</b>开发融合算子</div><div class="nodes"><span>实现分块投影与 CE</span><span>接入反向与通信</span><span>接入目标模型</span></div></li><li><div class="phase"><b>03</b>验证训练结果</div><div class="nodes"><span>复用基线输入</span><span>对照 loss、梯度和更新</span><span class="loop">↩ 超差则回到算子实现</span></div></li><li><div class="phase"><b>04</b>性能调优</div><div class="nodes"><span>定位耗时和峰值</span><span>调整块长与任务编排</span><span class="loop">↻ 复测精度和性能</span></div></li><li><div class="phase"><b>05</b>模型验收</div><div class="nodes"><span>在真实模型上成对复测</span><span>核对验收项</span><span>形成评审报告</span></div></li></ol>
@@ -248,11 +248,11 @@ bash examples/training_demo/deepseek_v41/run_deepseek_v41_online.sh \
 <p><strong>模型级</strong>　固定数据加载边界、梯度累积步数和更新频率。先 warmup，再关闭 profiling 重复测量。两条路径使用相同的计时边界和设备同步方式，避免将异步提交耗时当成设备完成耗时。</p>
 <p>每步取各 rank 耗时的最大值，再对各步统计中位数与 P95。有效吞吐量为全局有效 token 数除以对应的墙钟时间，同一词表并行组内重复的 token 只统计一次。若基线 OOM，单列容量收益，仅在双方都能运行的配置上报告耗时差。</p>
 <h4 id="baseline-results">基线记录与完成条件</h4>
-<div class="grid"><table><thead><tr><th scope="col">记录项</th><th scope="col">当前进展</th><th scope="col">待归档证据</th></tr></thead><tbody>
-<tr><td>环境与输入</td><td>已核对配置，待验证环境</td><td>目标训练代码版本、配置、硬件拓扑、输入校验值</td></tr>
-<tr><td>数值参考</td><td>待运行</td><td>FP32 参考值与现有路径误差，附梯度和更新结果</td></tr>
-<tr><td>显存与性能</td><td>待运行</td><td>各 rank 的阶段峰值、整步峰值、逐步计时与吞吐</td></tr>
-<tr><td>Profiling</td><td>待运行</td><td>原始 timeline、Host 提交统计、设备 kernel 和 HCCL 明细</td></tr>
+<div class="grid"><table><thead><tr><th scope="col">记录项</th><th scope="col">当前进展</th><th scope="col">归档项</th></tr></thead><tbody>
+<tr><td>环境与输入</td><td>双卡已运行，输入已校验</td><td>目标训练代码版本、配置、硬件拓扑、输入校验值</td></tr>
+<tr><td>数值参考</td><td>已对照完整词表计算，待补 FP32 参考</td><td>FP32 参考值与现有路径误差，附梯度和更新结果</td></tr>
+<tr><td>显存与性能</td><td>已采集双卡训练和算子回放结果</td><td>各 rank 的阶段峰值、整步峰值、逐步计时与吞吐</td></tr>
+<tr><td>Profiling</td><td>已采集单卡与双卡算子 Trace</td><td>原始 timeline、Host 提交统计、设备 kernel 和 HCCL 明细</td></tr>
 </tbody></table></div>
 <p><strong>完成条件</strong>　能从归档材料重复运行现有路径，解释主要显存峰值和性能瓶颈，并将基线结果关联到<a href="#results">最终验收对照表</a>。后续开发步骤按实际进展在本节末尾追加，保留本次基线。</p>
 <details><summary>每次运行的归档模板</summary>
@@ -297,8 +297,10 @@ bash examples/training_demo/deepseek_v41/run_deepseek_v41_online.sh \
 <div class="grid"><table><thead><tr><th scope="col">日期</th><th scope="col">当天进展与证据</th><th scope="col">下一步</th></tr></thead><tbody>
 <tr><td>2026-12-17</td><td>核对<a href="mega_lm_head_design.html">融合设计</a>（<a href="https://github.com/PlutoWangVip/hyper-parallel-docs/commit/9d29babeb99f06c5f2d6cb4f39a03ece351eb447">9d29bab</a>）和开发分支起点 <a href="https://github.com/PlutoWangVip/hyper-multicore/tree/2ebbd58db1bdfc57012664342e118b24ad0ea082">2ebbd58</a>。检查独立工作区 codex/mega-lm-head 的训练对照与双卡显存测试，整理开发流程、测试矩阵和五项验收缺口。尚未实测</td><td>确认模型及训练仓库、验收设备和算子入口，准备统一的 Benchmark 命令</td></tr>
 <tr><td>2026-12-17</td><td>选定 DeepSeek V4.1 纯文本示例，核对 LMHead、CE 与重算配置。在 A5 只读核对两套模型资产、依赖版本、启动脚本语法和 8 卡拓扑整除条件。未启动训练。</td><td>确认兼容的训练环境和算子包，设备可用后运行单步检查。正式验收规模待定。</td></tr>
-</tbody></table></div>
 <tr><td>2026-12-17</td><td>核对仓库模板及共享资源，确认 d4 裁剪维度。完成两套 tokenizer 的离线映射校验，排查 Python 依赖与 A5 算子入口。仅进行只读检查。</td><td>准备独立配套环境，验证 d4 资产生成、填充掩码和设备算子加载。</td></tr>
+
+<tr><td>2026-12-17</td><td>完成 A5 双卡训练（<code>20261217-193328-model-2</code>）及 LMHead 真实输入回放，归档<a href="mega_lm_head_baseline.html">性能基线与 Profiler 结果</a>。</td><td>补测标签覆盖两个词表分片的样本，按相同配置验证融合实现。</td></tr>
+</tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
 </main></div>

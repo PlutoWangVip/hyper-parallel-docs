@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MegaLMHead 性能基线</title>
+<style>
+:root{--ink:#152e45;--muted:#53687c;--line:#d8e3ed;--sea:#006c63;--blue:#185591;--paper:#fff;--pale:#f3f7fa;--top:60px}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.85 "Segoe UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;-webkit-font-smoothing:antialiased}
+header{position:sticky;top:0;z-index:5;background:#102e48;color:white}
+.bar,.layout{max-width:1310px;padding:0 4vw;margin:auto;display:flex}
+.bar{height:var(--top);align-items:center;gap:16px}
+.brand{font-size:18px;font-weight:650;letter-spacing:.15px}
+.mark{display:inline-flex;gap:3px;align-items:end;margin-right:10px;vertical-align:-2px}
+.mark i{display:block;width:5px;height:13px;background:#6be0cb;border-radius:1px}.mark i:nth-child(2){height:20px}.mark i:nth-child(3){height:16px}
+.bar small{border-left:1px solid #66849c;padding-left:16px;color:#d9e5ef;font-size:14px}
+button{font:inherit;cursor:pointer;color:inherit}
+.actions{display:flex;gap:8px;margin-left:auto}.tool{background:none;border:1px solid #678399;padding:3px 14px;border-radius:6px;font-size:14px}.tool:hover{background:#2b4961}
+#menu{display:none}
+.layout{gap:clamp(36px,4vw,67px)}
+nav{flex:0 0 260px;position:sticky;align-self:flex-start;top:var(--top);padding:40px 0 32px;max-height:calc(100vh - var(--top));overflow:auto}
+nav strong{font-size:13px;color:var(--muted);font-weight:600;display:block;margin:0 0 13px 12px;letter-spacing:2px}
+nav a{line-height:1.55;display:block;padding:7px 9px 7px 12px;font-size:14px;border-left:2px solid transparent;border-radius:0 5px 5px 0;font-weight:600;color:var(--ink);text-decoration:none}
+nav a.l3{padding-left:23px;color:var(--muted);font-size:13.5px;font-weight:400}
+nav a.l2{margin-top:9px}nav a:hover{background:var(--pale)}
+nav a[aria-current]{color:var(--sea);border-left-color:var(--sea);background:#e6f6f2;font-weight:600}
+main{flex:1;min-width:0;padding:40px 0 70px;max-width:920px}
+h1,h2,h3{scroll-margin-top:calc(var(--top) + 20px);line-height:1.4;text-wrap:balance}
+h1{margin:0 0 20px;font-size:clamp(29px,3vw,39px);letter-spacing:-.5px}
+h2{font-size:26px;border-top:1px solid var(--line);margin:45px 0 14px;padding-top:26px}
+h3{font-size:20px;margin:32px 0 12px;color:#174669}
+p,ul{margin:12px 0 17px}li{margin-bottom:10px}ul{padding-left:1.4em}
+main a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+h1+p{font-size:17px;line-height:1.9}
+h1+p strong,main>p>strong:first-child{color:var(--sea)}
+.grid{margin:18px 0 23px;overflow:auto;border:1px solid var(--line);border-radius:9px}
+table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.75;text-align:left;min-width:560px}
+th,td{padding:11px 15px;vertical-align:top;overflow-wrap:anywhere}
+th{background:#e9f1f8;color:#173d60;font-weight:650;white-space:nowrap}
+td{border-top:1px solid var(--line)}
+tbody tr:nth-child(even){background:#f8fafc}
+td:first-child{font-weight:600;min-width:116px;width:20%}
+table:has(th:nth-child(4)) td:first-child{width:26%}
+table:has(th:nth-child(4)) td:nth-child(2),table:has(th:nth-child(4)) td:nth-child(3){white-space:nowrap}
+.grid:first-of-type td:first-child{color:#1a527a;white-space:nowrap}
+code{font: .93em/1.65 Consolas,monospace;background:#eef3f8;padding:2px 4px;border-radius:4px;overflow-wrap:anywhere}
+pre{overflow:auto;background:#112f48;color:#eef8ff;border-radius:9px;padding:17px 20px;line-height:1.8}pre code{font-size:14px;background:none;padding:0;color:inherit}
+figure{margin:25px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.zoom{display:block;position:relative;width:100%;border:0;background:white;padding:0;cursor:zoom-in}
+img{width:100%;height:auto;display:block}
+dialog{padding:0;max-width:96vw;max-height:95vh;border:0;border-radius:10px;overflow:auto}
+dialog::backdrop{background:#06182fbc}
+dialog img{width:min(1350px,94vw);min-width:800px}
+dialog button{position:sticky;top:0;left:0;display:block;width:100%;border:0;background:var(--ink);color:white;text-align:right;padding:7px 18px;font-size:14px}
+footer{margin-top:34px;border-top:1px solid var(--line);padding-top:16px;font-size:14px;color:var(--muted);display:flex;justify-content:space-between}
+@media(max-width:960px){.layout{display:block}#menu{display:inline-block}nav{display:none;position:fixed;inset:var(--top) 0 auto;background:#fff;padding:15px 5vw;z-index:4;box-shadow:0 20px 30px #102e4820}nav.open{display:block}main{margin:auto;padding-top:28px}}
+@media(max-width:620px){body{font-size:15px}.bar small{display:none}.brand{font-size:16px}.tool{padding:3px 9px}.bar{gap:3px}h1{font-size:26px;word-break:keep-all;text-wrap:wrap}.grid:has(th:nth-child(2)):not(:has(th:nth-child(3))) table{min-width:0;width:100%}.grid:has(th:nth-child(2)):not(:has(th:nth-child(3))) td:first-child{min-width:0;width:30%;white-space:normal}.grid:has(th:nth-child(3))::before{content:'左右滑动查看完整表格';display:block;color:var(--muted);padding:5px 10px;font-size:12px}h2{font-size:22px}h3{font-size:18px}h1+p{font-size:16px}.grid{border-radius:6px}th,td{padding:9px 11px}table{font-size:14px}figure{margin:17px 0}.layout,.bar{padding:0 5vw}}
+@page{size:A4;margin:17mm}
+@media print{header,nav,footer,dialog{display:none!important}.layout,main{display:block;margin:0;padding:0;max-width:none}body{color:#000;font-size:10.5pt;line-height:1.56}h1{font-size:22pt}h1+p{font-size:11pt}h2,h3{break-after:avoid;margin:18pt 0 8pt;padding:0;border:0}h2{font-size:16pt}h3{font-size:13pt}.grid{overflow:visible;border-radius:0}table{font-size:9pt;line-height:1.5;min-width:0}th,td{padding:5pt}figure,pre,tr{break-inside:avoid}figure{margin:10pt auto;max-width:94%}pre{white-space:pre-wrap;color:#111;background:#f3f6f9}pre code{font-size:9pt}thead{display:table-header-group}}
+.hint{padding:12px 17px;border-left:4px solid var(--sea);background:#f0f9f7;margin:16px 0}
+.meta{font-size:14px;color:var(--muted)}
+.grid:first-of-type td:first-child{white-space:normal}
+table:has(th:nth-child(4)) td:nth-child(2),table:has(th:nth-child(4)) td:nth-child(3){white-space:normal}
+td code{font-size:13px}main a{overflow-wrap:anywhere}
+details{margin:14px 0;border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+summary{cursor:pointer;font-weight:600;color:var(--blue)}
+details pre{white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:5px}
+h4{margin:27px 0 10px;font-size:17px;color:#174669;scroll-margin-top:80px;break-after:avoid}
+nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 34px}
+#plan{margin-top:24px;padding-top:20px}
+.road{list-style:none;padding:0;margin:22px 0 28px;display:grid;gap:20px}
+.road li{position:relative;display:grid;grid-template-columns:175px 1fr;align-items:center;gap:17px;margin:0}
+.phase{display:flex;align-items:center;gap:12px;border-radius:8px;color:#184c7a;background:#eaf2fa;padding:14px;font-weight:600;position:relative}
+.phase b{font-size:14px;letter-spacing:1px;color:#527493}
+[aria-current="step"] .phase{background:#006c63;color:white}
+[aria-current="step"] .phase b{color:#a8eee1}
+.road li:not(:last-child) .phase::after{content:"↓";position:absolute;top:100%;left:49%;line-height:20px;color:#527493}
+.nodes{display:flex;align-items:stretch;gap:21px}
+.nodes span{flex:1;position:relative;text-align:center;background:#f3f7fa;border:1px solid #e0e9f0;border-radius:7px;display:grid;place-items:center;font-size:14px;line-height:1.45;min-height:48px;padding:6px}
+.nodes span+span::before{content:"→";position:absolute;left:-19px;color:#527493;top:calc(50% - 11px)}
+.nodes .loop{background:#fdf5e9;color:#875315;border-color:#f0dcbc}
+.road li:first-child .nodes span{background:#e9f7f3;color:#005c55;border-color:#cdeae2}
+@media(max-width:760px){.road{gap:16px}.road li{display:block}.phase{padding:6px 12px}.road li:not(:last-child) .phase::after{display:none}.nodes{margin-top:6px;gap:13px}.nodes span{font-size:13px;padding:5px 3px}.nodes span+span::before{left:-14px}.meta{font-size:13px}h1{word-break:normal}}
+@media print{.road,.hint{break-inside:avoid}.phase{font-size:10pt}.road li{grid-template-columns:142px 1fr}.nodes span{font-size:9pt}details pre{font-size:9pt;break-inside:auto}.grid{overflow:visible}main{padding:0}table{font-size:9pt}td code{font-size:8pt}tr{break-inside:avoid}body{print-color-adjust:exact}}
+main{font-variant-numeric:tabular-nums}
+.stats,.flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:22px 0;gap:12px}
+.stats>div,.flow>div{padding:15px 16px;border-radius:9px;background:#edf4fa}
+.stats>div:first-child,.flow>div:nth-child(2){background:#e4f5f1;color:#075e56}
+.stats b{display:block;font-size:clamp(23px,2.2vw,31px);line-height:1.6;letter-spacing:-.6px}
+.stats small,.flow span,figcaption,.note{display:block;color:var(--muted);font-size:14px;line-height:1.7}
+.flow{margin:0;gap:26px;padding:16px}.flow>div{position:relative}
+.flow>div:not(:last-child):after{position:absolute;content:"→";right:-22px;top:36%;color:var(--sea);font-size:19px}
+.flow b{display:block;margin-bottom:6px}
+figcaption{border-top:1px solid var(--line);padding:10px 16px;background:#f8fafc}
+.plot{padding:17px}.plot strong{font-size:15px}
+.row{display:grid;grid-template-columns:92px 1fr 104px;align-items:center;gap:10px;font-size:14px;margin:8px 0}
+.row i{display:block;height:14px;background:var(--blue);border-radius:0 4px 4px 0}
+.row em{display:block;background:#edf3f8}.row b{text-align:right}.row.alt i{background:var(--sea)}
+.scroll{overflow:auto}.scroll svg{display:block;width:100%;min-width:610px}
+main .grid table td:first-child{width:auto;min-width:0;white-space:nowrap}
+main .grid table td:nth-child(n+2){white-space:normal}
+main .num td,main .num th{text-align:right;white-space:nowrap!important}
+main .num td:first-child,main .num th:first-child{text-align:left}
+.num .meas td:first-child{color:var(--sea)}.num .meas{background:#f0f9f7}
+@media(max-width:670px){.stats,.flow{grid-template-columns:1fr}.stats>div{display:grid;grid-template-columns:1fr auto;align-items:center;padding:10px 15px}.stats small{grid-column:1/-1}.flow>div:not(:last-child):after{content:"↓";top:auto;bottom:-30px;right:50%}.row{grid-template-columns:74px 1fr 93px;gap:5px;font-size:13px}}
+@media print{.stats,.flow{grid-template-columns:repeat(3,1fr);break-inside:avoid}.scroll svg{min-width:0}.stats b{font-size:16pt}.stats small,.flow span,figcaption,.row{font-size:9pt}.plot{padding:8px 12px}figure{max-width:100%}body{-webkit-print-color-adjust:exact}.flow>div{padding:8px}.grid{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div class="bar"><span class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>HyperMulticore</span><small>性能基线报告</small><div class="actions"><button id="menu" class="tool" aria-expanded="false" aria-controls="toc">目录</button><button class="tool" onclick="window.print()">打印</button></div></div></header>
+<div class="layout">
+<nav id="toc" aria-label="文档目录"><strong>文档目录</strong><a class="l1" href="#overview">基线概览</a>
+<a class="l2" href="#model">1. 完整模型训练</a>
+<a class="l3" href="#config">1.1 测试配置</a>
+<a class="l2" href="#sample">2. 从训练中提取 LMHead 输入</a>
+<a class="l2" href="#operator">3. LMHead 算子级回放</a>
+<a class="l3" href="#timing">3.1 耗时与显存</a>
+<a class="l3" href="#accuracy">3.2 回放精度</a>
+<a class="l2" href="#launch">4. Kernel Launch 与通信</a>
+<a class="l2" href="#archive">5. 复测与原始记录</a></nav>
+<main>
+<h1 id="overview">MegaLMHead 性能基线</h1>
+<p><strong>DeepSeek V4.1 · Ascend A5 双卡实测</strong>　完成 8 步训练，并从第 8 步提取 LMHead 的输入、权重和标签，供单卡与双卡回放。以下结果记录融合开发前的原生路径，供后续同配置对照。</p>
+<div class="meta">2026-12-17　·　HyperParallel <code>1cf46869</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="mega_lm_head_benchmark.html">开发进度</a></div>
+<div class="stats"><div>训练步耗时<b>17.87 s</b><small>第 3–7 步中位数</small></div><div>整机吞吐量<b>1,834 token/s</b><small>按每步 32,768 token 折算</small></div><div>单卡峰值显存<b>31.93 GiB</b><small>统计窗口内最大已分配量</small></div></div>
+<div class="hint"><strong>如何使用这份基线</strong>　评估端到端收益时，对照<a href="#model">完整训练</a>。评估 LMHead 计算、显存与提交开销时，对照<a href="#operator">相同并行度的回放</a>。本次完整模型使用 TP1，双卡词表并行只在独立算子实验中启用。</div>
+<h2 id="model">1. 完整模型训练</h2>
+<p>使用 HyperParallel 的 DeepSeek V4.1 纯文本裁剪配置，保留 40 层和完整词表。模型从初始化权重开始训练，数据来自仓库脚本生成的文本。这里的“真实输入”指训练过程中产生的张量。</p>
+<figure><div class="scroll"><svg viewBox="0 0 800 420" role="img" aria-label="8 步训练的耗时与 Loss 趋势，绿色区域为第 3 至 7 步统计窗口" fill="#53687c" font-size="14"><rect x="47" y="13" width="184" height="384" fill="#f3f7fa"/><rect x="231" y="13" width="460" height="384" fill="#ebf8f5"/><rect x="691" y="13" width="92" height="384" fill="#fff4de"/><g text-anchor="middle" font-weight="600"><text x="139" y="37">预热</text><text x="461" y="37" fill="#006c63">性能统计 · 5 步</text><text x="737" y="37" fill="#915702">采样</text></g><text x="10" y="56" fill="#185591" font-weight="700">秒</text><text x="37" y="74" text-anchor="end">21</text><path d="M47 69H783" stroke="#cbdde4" stroke-dasharray="4 4"/><text x="37" y="132" text-anchor="end">19</text><path d="M47 127H783" stroke="#cbdde4" stroke-dasharray="4 4"/><text x="37" y="190" text-anchor="end">17</text><path d="M47 185H783" stroke="#cbdde4" stroke-dasharray="4 4"/><polyline points="93,81 185,165 277,158 369,171 461,152 553,160 645,161 737,134" fill="none" stroke="#185591" stroke-width="3"/><circle cx="93" cy="81" r="5" stroke="white" stroke-width="2" fill="#185591"/><text x="93" y="70" text-anchor="middle" fill="#185591">20.60</text><circle cx="185" cy="165" r="5" stroke="white" stroke-width="2" fill="#185591"/><text x="185" y="154" text-anchor="middle" fill="#185591">17.69</text><circle cx="277" cy="158" r="5" stroke="white" stroke-width="2" fill="#185591"/><text x="277" y="147" text-anchor="middle" fill="#185591">17.92</text><circle cx="369" cy="171" r="5" stroke="white" stroke-width="2" fill="#185591"/><text x="369" y="160" text-anchor="middle" fill="#185591">17.49</text><circle cx="461" cy="152" r="5" stroke="white" stroke-width="2" fill="#185591"/><text x="461" y="141" text-anchor="middle" fill="#185591">18.13</text><circle cx="553" cy="160" r="5" stroke="white" stroke-width="2" fill="#185591"/><text x="553" y="149" text-anchor="middle" fill="#185591">17.87</text><circle cx="645" cy="161" r="5" stroke="white" stroke-width="2" fill="#185591"/><text x="645" y="150" text-anchor="middle" fill="#185591">17.83</text><circle cx="737" cy="134" r="5" stroke="white" stroke-width="2" fill="#185591"/><text x="737" y="123" text-anchor="middle" fill="#185591">18.74</text><text x="10" y="226" fill="#006c63" font-weight="700">Loss</text><text x="37" y="251" text-anchor="end">13</text><path d="M47 246H783" stroke="#cbdde4" stroke-dasharray="4 4"/><text x="37" y="311" text-anchor="end">10</text><path d="M47 306H783" stroke="#cbdde4" stroke-dasharray="4 4"/><text x="37" y="371" text-anchor="end">7</text><path d="M47 366H783" stroke="#cbdde4" stroke-dasharray="4 4"/><polyline points="93,266 185,266 277,295 369,316 461,337 553,349 645,359 737,364" fill="none" stroke="#006c63" stroke-width="3"/><circle cx="93" cy="266" r="5" stroke="white" stroke-width="2" fill="#006c63"/><text x="93" y="255" text-anchor="middle" fill="#006c63">12.02</text><text x="93" y="390" text-anchor="middle">Step 1</text><circle cx="185" cy="266" r="5" stroke="white" stroke-width="2" fill="#006c63"/><text x="185" y="255" text-anchor="middle" fill="#006c63">12.00</text><text x="185" y="390" text-anchor="middle">Step 2</text><circle cx="277" cy="295" r="5" stroke="white" stroke-width="2" fill="#006c63"/><text x="277" y="284" text-anchor="middle" fill="#006c63">10.56</text><text x="277" y="390" text-anchor="middle">Step 3</text><circle cx="369" cy="316" r="5" stroke="white" stroke-width="2" fill="#006c63"/><text x="369" y="305" text-anchor="middle" fill="#006c63">9.48</text><text x="369" y="390" text-anchor="middle">Step 4</text><circle cx="461" cy="337" r="5" stroke="white" stroke-width="2" fill="#006c63"/><text x="461" y="326" text-anchor="middle" fill="#006c63">8.46</text><text x="461" y="390" text-anchor="middle">Step 5</text><circle cx="553" cy="349" r="5" stroke="white" stroke-width="2" fill="#006c63"/><text x="553" y="338" text-anchor="middle" fill="#006c63">7.85</text><text x="553" y="390" text-anchor="middle">Step 6</text><circle cx="645" cy="359" r="5" stroke="white" stroke-width="2" fill="#006c63"/><text x="645" y="348" text-anchor="middle" fill="#006c63">7.36</text><text x="645" y="390" text-anchor="middle">Step 7</text><circle cx="737" cy="364" r="5" stroke="white" stroke-width="2" fill="#006c63"/><text x="737" y="353" text-anchor="middle" fill="#006c63">7.10</text><text x="737" y="390" text-anchor="middle">Step 8</text></svg></div><figcaption>图 1　每步耗时取两个 rank 中较慢的一方。第 8 步保存 LMHead 输入，它的耗时和显存不计入基线。</figcaption></figure>
+<details><summary>展开 8 步原始记录与统计口径</summary>
+<div class="grid"><table class="num"><thead><tr><th scope="col">Step</th><th scope="col">耗时（s）</th><th scope="col">Loss</th><th scope="col">梯度范数</th><th scope="col">峰值（MiB）</th><th scope="col">阶段</th></tr></thead><tbody>
+<tr><td>1</td><td>20.5980</td><td>12.02111</td><td>32.0715</td><td>28283.20</td><td>预热</td></tr>
+<tr><td>2</td><td>17.6891</td><td>11.99986</td><td>32.5532</td><td>32529.66</td><td>预热</td></tr>
+<tr class="meas"><td>3</td><td>17.9175</td><td>10.56096</td><td>29.1991</td><td>32534.67</td><td>统计</td></tr>
+<tr class="meas"><td>4</td><td>17.4902</td><td>9.47657</td><td>26.8988</td><td>32642.12</td><td>统计</td></tr>
+<tr class="meas"><td>5</td><td>18.1269</td><td>8.46408</td><td>25.7210</td><td>32692.54</td><td>统计</td></tr>
+<tr class="meas"><td>6</td><td>17.8695</td><td>7.85262</td><td>30.3159</td><td>32646.02</td><td>统计</td></tr>
+<tr class="meas"><td>7</td><td>17.8314</td><td>7.36003</td><td>30.6101</td><td>32675.32</td><td>统计</td></tr>
+<tr><td>8</td><td>18.7424</td><td>7.10361</td><td>30.5594</td><td>32691.75</td><td>采样</td></tr>
+</tbody></table></div>
+<p>每步在 <code>TextTrainer.train_step</code> 前后同步 NPU，覆盖数据获取、前后向及优化器更新。每步分别取两卡最大耗时和最大已分配显存。第 3–7 步耗时中位数为 17.8695 s，整机吞吐量为 8 × 4096 ÷ 17.8695 ≈ 1833.74 token/s。峰值为 32692.54 MiB，来自第 5 步。</p></details>
+<h3 id="config">1.1 测试配置</h3>
+<div class="grid"><table><thead><tr><th scope="col">项目</th><th scope="col">实测设置</th></tr></thead><tbody>
+<tr><td>硬件与框架</td><td>2 × Ascend950DT（0、6 号卡），CANN 9.2.0，PyTorch 2.9.0，torch_npu 2.9.0.post9，Transformers 5.19.0</td></tr>
+<tr><td>模型规模</td><td>D4 裁剪，隐藏宽度 1280，路由专家 16，词表 129280，Engram 存储在 Host</td></tr>
+<tr><td>训练负载</td><td>序列长度 4096，全局 batch 8，microbatch 1，随机种子 42</td></tr>
+<tr><td>并行策略</td><td>TP1 / CP2 / EP2 / VP2 / PP1，FSDP 分片数 2。VP 用于 Engram，<code>loss_parallel=false</code></td></tr>
+<tr><td>精度与重算</td><td>投影用 BF16，CE 用 FP32。沿用混合激活检查点策略，包含 lm_head</td></tr>
+<tr><td>其他融合特性</td><td>关闭 MegaGate、MegaMHC 和 MegaMoE，保留 CSA2 融合注意力。关闭训练 Profiler 和权重存盘</td></tr>
+</tbody></table></div>
+<h2 id="sample">2. 从训练中提取 LMHead 输入</h2>
+<figure><div class="flow"><div><b>① 双卡训练</b><span>4096 token / 序列</span><span>CP2 分配到两张卡</span></div><div><b>② 第 8 步采样</b><span>Rank 0 · 首个 microbatch</span><span>2048 个有效标签</span></div><div><b>③ 固定样本回放</b><span>单卡使用完整权重</span><span>双卡按词表维切分权重</span></div></div><figcaption>图 2　两组回放读取同一个 lmhead.pt，并校验 SHA-256。回放输入不再由独立脚本随机生成。</figcaption></figure>
+<div class="grid"><table><thead><tr><th scope="col">保存项</th><th scope="col">形状或数值</th><th scope="col">回放中的用途</th></tr></thead><tbody>
+<tr><td>X</td><td>[1, 2048, 1280]</td><td>模型主干输出，作为投影输入</td></tr>
+<tr><td>W</td><td>[129280, 1280]</td><td>当步完整投影权重，无 bias</td></tr>
+<tr><td>Labels</td><td>2048 个，忽略项 0 个</td><td>直接复用传入 CE 的已对齐标签</td></tr>
+<tr><td>上游梯度</td><td>4096</td><td>保留训练时反向传播的缩放</td></tr>
+<tr><td>CE Loss</td><td>7.298075（mean）</td><td>校验回放结果，同时核对局部 logits 样本</td></tr>
+</tbody></table></div>
+<p class="note">第 8 步聚合训练 Loss 为 7.103614，采集的 7.298075 只对应其中一个 rank 的一个 microbatch。算子回放应与后者比较。</p>
+<h2 id="operator">3. LMHead 算子级回放</h2>
+<p>两组均用 2048 个 token 做投影、交叉熵和反向计算。单卡直接计算完整词表 CE。双卡各持有 64640 行权重，调用 HyperParallel 的 <code>vocab_parallel_cross_entropy_local</code>，反向对 dX 执行 AllReduce。</p>
+<figure><div class="plot"><strong>前反向总耗时 P50（ms）</strong><div class="row "><span>单卡 TP1</span><em><i style="width:89.81299999999999%"></i></em><b>8.9813</b></div><div class="row alt"><span>双卡 TP2</span><em><i style="width:78.447%"></i></em><b>7.8447</b></div></div><div class="plot"><strong>每卡增量峰值显存（MiB）</strong><div class="row "><span>单卡 TP1</span><em><i style="width:89.58823529411765%"></i></em><b>3046.00</b></div><div class="row alt"><span>双卡 TP2</span><em><i style="width:67.42764705882352%"></i></em><b>2292.54</b></div></div><figcaption>图 3　开启投影检查点的原生路径。每组柱形从零开始，分别使用时间和显存刻度。两组使用的设备数量不同，不能据此计算融合加速比。</figcaption></figure>
+<h3 id="timing">3.1 耗时与显存</h3>
+<div class="grid"><table class="num"><thead><tr><th scope="col">每卡指标或计时项</th><th scope="col">单卡 TP1</th><th scope="col">双卡 TP2</th></tr></thead><tbody>
+<tr><td>前向 P50（ms）</td><td>3.2540</td><td>3.8193</td></tr>
+<tr><td>反向 P50（ms）</td><td>5.7614</td><td>3.7601</td></tr>
+<tr><td><strong>总耗时 P50（ms）</strong></td><td><strong>8.9813</strong></td><td><strong>7.8447</strong></td></tr>
+<tr><td>总耗时 P95（ms）</td><td>9.0144</td><td>7.9902</td></tr>
+<tr><td>已分配峰值（MiB）</td><td>3367.02</td><td>2455.56</td></tr>
+<tr><td>增量峰值（MiB）</td><td>3046.00</td><td>2292.54</td></tr>
+</tbody></table></div>
+<p>预热 5 次，完成精度校验后再预热 2 次。前向、反向分段测 10 次，中间同步设备。总耗时独立测 20 次，仅在首尾同步，因此分段中位数不能直接相加。双卡每次取较慢 rank 再统计。显存增量相对前向开始前计算，包含输出梯度，不含主干与优化器。</p>
+<details><summary>对照数据 · 关闭投影检查点</summary><div class="grid"><table class="num"><thead><tr><th scope="col">指标</th><th scope="col">单卡 TP1</th><th scope="col">双卡 TP2</th></tr></thead><tbody>
+<tr><td>前向 / 反向 P50（ms）</td><td>3.1010 / 5.7591</td><td>3.6325 / 3.6781</td></tr>
+<tr><td>总耗时 P50 / P95（ms）</td><td>8.8067 / 8.8717</td><td>7.2983 / 7.4060</td></tr>
+<tr><td>增量峰值（MiB）</td><td>3046.00</td><td>2292.54</td></tr>
+</tbody></table></div><p>回放只对投影层使用 PyTorch 非重入式 checkpoint。开关前后的峰值一致，不能仅凭配置认定反向重新执行了投影 GEMM。</p></details>
+<h3 id="accuracy">3.2 回放精度</h3>
+<div class="grid"><table class="num"><thead><tr><th scope="col">相对完整词表参考的误差</th><th scope="col">单卡 TP1</th><th scope="col">双卡 TP2</th><th scope="col">本轮检查阈值</th></tr></thead><tbody>
+<tr><td>Loss 绝对误差</td><td>0</td><td>0</td><td>&lt; 0.001</td></tr>
+<tr><td>dX 相对 L2 误差</td><td>0</td><td>0.29064%</td><td>&lt; 2%</td></tr>
+<tr><td>dW 相对 L2 误差</td><td>0</td><td>0.001103%</td><td>&lt; 2%</td></tr>
+</tbody></table></div>
+<p>按相同 X、W、标签和上游梯度计算完整词表参考，dW 对照对应权重分片。表中为各 rank 与检查点开关组合的最大误差，均通过本轮检查。最终验收容差仍待确定。</p>
+<h2 id="launch">4. Kernel Launch 与通信</h2>
+<p>在开启投影检查点的情况下，单独用 Profiler 记录一次前反向。统计 AscendCL 层的 <code>aclrtLaunchKernel*</code> 调用，避免重复计算同一提交在 <code>Node@launch</code> 层的事件。</p>
+<figure><div class="plot"><strong>Host Kernel Launch 次数</strong><div class="row "><span>单卡</span><em><i style="width:16%"></i></em><b>12</b></div><div class="row alt"><span>双卡 R0</span><em><i style="width:93.33333333333333%"></i></em><b>70</b></div><div class="row alt"><span>双卡 R1</span><em><i style="width:65.33333333333333%"></i></em><b>49</b></div></div><figcaption>图 4　双卡分别统计各 rank 的 Host 调用。设备侧任务还包含通信相关记录，任务数与 Host API 调用数可不同。</figcaption></figure>
+<div class="grid"><table class="num"><thead><tr><th scope="col">统计项</th><th scope="col">单卡</th><th scope="col">双卡 R0</th><th scope="col">双卡 R1</th></tr></thead><tbody>
+<tr><td>Launch API 次数</td><td>12</td><td>70</td><td>49</td></tr>
+<tr><td>API 累计耗时（μs）</td><td>45.51</td><td>245.19</td><td>185.24</td></tr>
+<tr><td>设备侧任务记录数</td><td>12</td><td>75</td><td>54</td></tr>
+<tr><td>HCCL AllReduce 入队事件</td><td>0</td><td>5</td><td>5</td></tr>
+</tbody></table></div>
+<p>Profiler 范围包含计时脚本的同步屏障，不能把 5 次入队全归给 CE。Host 提交和设备执行可能重叠，API 累计耗时不能直接视为可节省的端到端时间。</p>
+<div class="hint"><strong>为什么两个 rank 的记录数不同？</strong>　样本的 2048 个标签全部命中 Rank 0 的词表分片，Rank 1 命中 0 个。原生 CE 会根据本地有效标签执行不同分支，这可能解释部分差异。正式验收应补测标签覆盖两个分片的样本。</div>
+<h2 id="archive">5. 复测与原始记录</h2>
+<p>在 A5 的 <code>/data/wrk/hp-dsv41/bench/</code> 下，<code>runs/</code> 保存各次运行记录。配置使用 <code>model2.yaml</code>，训练入口为 <code>capture_train.py</code>，算子入口为 <code>replay.py</code>。下表只列成功完成的基线任务。</p>
+<div class="grid"><table><thead><tr><th scope="col">任务</th><th scope="col">runs/ 下的目录</th><th scope="col">主要证据</th></tr></thead><tbody>
+<tr><td>模型训练</td><td><code>20261217-193328-model-2</code></td><td>metrics0/1.jsonl、lmhead.pt、sample.sha256、verified.txt</td></tr>
+<tr><td>单卡回放</td><td><code>20261217-193904-op-1</code></td><td>原始计时 JSON、summary</td></tr>
+<tr><td>双卡回放</td><td><code>20261217-193832-op-2</code></td><td>每个 rank 的计时与误差</td></tr>
+<tr><td>单卡 Profiler</td><td><code>20261217-193943-profile-1</code></td><td>trace_view.json、kernel_details.csv</td></tr>
+<tr><td>双卡 Profiler</td><td><code>20261217-193917-profile-2</code></td><td>分 rank 的 Trace 与设备任务</td></tr>
+</tbody></table></div>
+<p>比较 MegaLMHead 时，算子级固定使用同一份 <code>lmhead.pt</code>、相同词表并行度和计时规则。模型级固定数据顺序、初始化、并行策略和其余算子配置，分别比较训练 Loss、梯度、参数更新、峰值显存及吞吐量。正式验收规模确定后需重新建立对应基线。</p>
+<footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
+</main></div>
+
+<script>
+const toc=document.querySelector('nav'),menu=document.querySelector('#menu');
+function toggle(open){toc.classList.toggle('open',open);menu.setAttribute('aria-expanded',String(open))}
+menu.onclick=()=>toggle(!toc.classList.contains('open'));
+toc.onclick=()=>toggle(false);
+document.querySelector('main').addEventListener('click',()=>toggle(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')toggle(false)});
+const headings=Array.from(document.querySelectorAll('h1,h2,h3,h4')),links=Array.from(toc.querySelectorAll('a'));
+let last=-1;
+function current(){
+let i=0;headings.forEach((el,n)=>{if(el.getBoundingClientRect().top<110)i=n});
+if(window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-3)i=headings.length-1;
+if(last!==i){links.forEach(a=>a.removeAttribute('aria-current'));links[i].setAttribute('aria-current','location');last=i}
+}
+current();window.addEventListener('scroll',current,{passive:true});
+window.addEventListener('beforeprint',()=>{document.querySelectorAll('details:not([open])').forEach(e=>{e.dataset.print='true';e.open=true})});
+window.addEventListener('afterprint',()=>{document.querySelectorAll('details[data-print]').forEach(e=>{delete e.dataset.print;e.open=false})});
+</script>
+</body>
+</html>
