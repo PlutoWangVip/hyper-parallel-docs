@@ -92,10 +92,10 @@ nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 3
 <a class="l2" href="#plan">1. 整体开发流程</a>
 <a class="l2" href="#records">2. 分步开发记录</a>
 <a class="l3" href="#baseline">第一步　测性能基线</a>
-<a class="l4" href="#questions">先明确三个问题</a>
+<a class="l4" href="#questions">基线选择与源码结论</a>
 <a class="l4" href="#gaps">已有测试与验收缺口</a>
 <a class="l4" href="#compare">对照路径</a>
-<a class="l4" href="#config">运行配置与验收标准</a>
+<a class="l4" href="#config">A5 单机 8 卡试跑配置</a>
 <a class="l4" href="#cases">测试矩阵</a>
 <a class="l4" href="#accuracy">测量方法 · 训练正确性</a>
 <a class="l4" href="#memory">测量方法 · 峰值显存</a>
@@ -108,7 +108,7 @@ nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 3
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
-<p><strong>当前进度　第一步 · 测性能基线</strong>　已核对本地原型与测试代码，正在准备基线采集。目标模型和 NPU 配置待确认，尚无目标设备实测数据。</p>
+<p><strong>当前进度　第一步 · 测性能基线</strong>　已选择 HyperParallel 的 DeepSeek V4.1 纯文本示例，准备在 A5 单机 8 卡上试跑。已完成源码分析和并行配置静态检查，运行环境待配齐，尚无训练实测结果。</p>
 <div class="meta">更新于 2026-12-17　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <h2 id="plan">1. 整体开发流程</h2>
 <ol class="road" aria-label="从基线采集到最终验收的开发顺序"><li aria-current="step"><div class="phase"><b>01</b>测性能基线</div><div class="nodes"><span>确认模型与配置</span><span>搭建 Benchmark</span><span>运行现有路径</span><span>归档基线数据</span></div></li><li><div class="phase"><b>02</b>开发融合算子</div><div class="nodes"><span>实现分块投影与 CE</span><span>接入反向与通信</span><span>接入目标模型</span></div></li><li><div class="phase"><b>03</b>验证训练结果</div><div class="nodes"><span>复用基线输入</span><span>对照 loss、梯度和更新</span><span class="loop">↩ 超差则回到算子实现</span></div></li><li><div class="phase"><b>04</b>性能调优</div><div class="nodes"><span>定位耗时和峰值</span><span>调整块长与任务编排</span><span class="loop">↻ 复测精度和性能</span></div></li><li><div class="phase"><b>05</b>模型验收</div><div class="nodes"><span>在真实模型上成对复测</span><span>核对验收项</span><span>形成评审报告</span></div></li></ol>
@@ -116,12 +116,14 @@ nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 3
 <h2 id="records">2. 分步开发记录</h2>
 <h3 id="baseline">第一步　测性能基线</h3>
 <p><strong>本步目标</strong>　得到一组可复现的目标模型训练数据，包括精度参考值、显存快照、逐步耗时和 Host / NPU timeline。采集完成后，将运行编号、配置和结果补入<a href="#baseline-results">基线记录</a>。</p>
-<h4 id="questions">先明确三个问题</h4>
-<div class="grid"><table><thead><tr><th scope="col">待确认问题</th><th scope="col">需要落实的内容</th></tr></thead><tbody>
-<tr><td>以哪个模型、哪套训练代码作为性能基线？</td><td>确认目标模型、训练仓库和 commit，固定 checkpoint、数据批次与启动配置</td></tr>
-<tr><td>最终在哪种 Ascend NPU 上验收，用多少张卡？</td><td>确认设备型号、卡数、节点拓扑和词表并行组，保证前后两次运行可比较</td></tr>
-<tr><td>现有 LMHead、交叉熵和词表并行分别在哪里实现？</td><td>记录源码文件、入口函数、通信组与 dX 归约位置，明确计时范围及哪些计算已融合</td></tr>
+<h4 id="questions">基线选择与源码结论</h4>
+<div class="grid"><table><thead><tr><th scope="col">已讨论的问题</th><th scope="col">当前结论</th></tr></thead><tbody>
+<tr><td>模型与训练入口</td><td>使用 HyperParallel <a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/examples/training_demo/deepseek_v41/run_deepseek_v41_online.sh">1cf46869 的纯文本启动脚本</a>和<a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/examples/training_demo/deepseek_v41/train_deepseek_v41_online.yaml">仓库配方</a>，调用 train_text → TextTrainer。保留现有 MegaMoE、MegaGate、MegaMHC 等模块配置。</td></tr>
+<tr><td>设备与规模</td><td>A5 单机 8 个 Ascend950DT 设备。先用 40 层文本网络、维度除以 4、16 个路由专家、随机初始化的配置跑通。正式验收的模型规模另行确认。</td></tr>
+<tr><td>LMHead 与 CE</td><td><a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/hyper_parallel/models/deepseek_v41/modeling_deepseek_v41.py#L1295">LMHead</a> 为无偏置 Linear。模型调用 Transformers 父类的 forward。<a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/hyper_parallel/trainer/base.py#L515">Trainer</a> 在 loss_fn 为 null 时使用 ModelOutputLoss 读取模型返回的 loss。实际 CE 内核取决于运行环境。</td></tr>
 </tbody></table></div>
+<p><strong>词表并行</strong>　TP1、loss_parallel=false，<a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/hyper_parallel/distributed/_builder/default_templates.py#L181">LMHead 按 CP 切分序列</a>，每个 rank 在自己的 token 上计算完整词表。VP8 用于 Engram。当前配置可以评估投影与 CE 的分块融合收益，验证多卡词表归约还需单独的并行用例。</p>
+<p><strong>分块与重算</strong>　该配方未选择 <a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/hyper_parallel/models/deepseek_v41/adapter/chunk_loss.py#L35">Chunk Loss</a>。lm_head 已列入<a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/hyper_parallel/distributed/activation_checkpoint.py#L892">选择性重算</a>，实际是否再次执行完整投影、哪些张量保留到反向，需通过 timeline 和显存快照确认。采集前保留原策略。</p>
 <h4 id="gaps">已有测试与验收缺口</h4>
 <p>本地 PyTorch 原型已有训练结果对照和双卡峰值显存测试。双卡探针仅比较两个块长下的显存增量，无法直接回答融合算子对真实模型的收益。</p>
 <details><summary>查看已核对的原型测试与适用范围</summary>
@@ -149,13 +151,37 @@ nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 3
 <tr><td>MegaLMHead</td><td>融合实现能否在精度和耗时预算内降低峰值显存</td><td>复用同一输入、权重、设备和并行配置，与现有路径做算子级和模型级对照</td></tr>
 </tbody></table></div>
 <p>若原型与融合实现同时改变通信次数、算子调度和重算策略，两者的耗时差只能说明组合效果。单独评估 kernel launch 收益时，需固定其他条件并结合 timeline 分析。</p>
-<h4 id="config">运行配置与验收标准</h4>
-<div class="grid"><table><thead><tr><th scope="col">项目</th><th scope="col">需要记录的内容</th><th scope="col">当前状态</th></tr></thead><tbody>
-<tr><td>模型与调用路径</td><td>模型、训练仓库及 commit、配置文件、LMHead 与 CE 入口、权重共享、loss 汇总方式</td><td>待确认</td></tr>
-<tr><td>硬件与软件</td><td>Ascend NPU 型号、卡数、节点拓扑、驱动、固件、CANN、HCCL、PyTorch、torch_npu 版本</td><td>待确认</td></tr>
-<tr><td>训练配置</td><td>批大小、序列长度、词表及隐藏维度、dtype、词表并行组、数据并行、梯度累积、optimizer、执行模式</td><td>待确认</td></tr>
-<tr><td>验收标准</td><td>分 dtype 的精度容差、显存预算、可接受的 step time 变化、最低吞吐和连续训练步数</td><td>待评审约定</td></tr>
+<h4 id="config">A5 单机 8 卡试跑配置</h4>
+<div class="grid"><table><thead><tr><th scope="col">检查项</th><th scope="col">配置与准备结果</th><th scope="col">进展</th></tr></thead><tbody>
+<tr><td>代码与模型资产</td><td>Windows 与 A5 均为 HyperParallel 1cf46869。共享区发现两套可读的 DeepSeek V4.1 配置和 tokenizer。优先核验 dsv41-flash-bf16，config.json 的 SHA-256 前 16 位为 6f9526dce699254c。纯文本随机初始化无需加载权重分片。</td><td>静态检查通过，待加载</td></tr>
+<tr><td>训练规模</td><td>BF16 前向、FP32 初始化和梯度归约，序列长 4096，global batch 8，micro batch 1。候选资源的文本隐藏维度为 5120，按配方推得 H = 1280，V = 129280。正式运行时记录实际 shape。</td><td>试跑规模已选</td></tr>
+<tr><td>并行布局</td><td>TP1 / CP4 / EP8 / PP1，Engram VP8，FSDP8，EDP 与 VDP 分片均为 1。按<a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/hyper_parallel/distributed/mesh.py#L149">布局规则</a>推得 dense DP = 8 / 4 = 2，DP × CP = 8，每次更新累计 8 / (2 × 1) = 4 个 microbatch。</td><td>整除检查通过，待建组验证</td></tr>
+<tr><td>运行环境</td><td>A5 的 toolkit 指向 CANN 9.2.0。已有 HyperMulticore 环境使用 torch 2.9.0 与 torch_npu 2.9.0.post9。另查到的共享环境使用 Transformers 5.10.4，低于<a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/requirements.txt">仓库要求的 5.11.0 至 5.20 之前版本</a>。</td><td>未确认完整配套环境</td></tr>
+<tr><td>数据与依赖</td><td>确认 A5 适配的 HyperMulticore、Omni Ops、ops-transformer 设备包与 Python 扩展。示例脚本可生成 Engram 资产及 128 条测试文本。正式采集固定数据、seed、软件版本和配置。</td><td>待准备</td></tr>
+<tr><td>验收标准</td><td>正式规模、精度容差、显存预算、可接受的 step time 变化、最低吞吐和连续训练步数。</td><td>待评审约定</td></tr>
 </tbody></table></div>
+<details><summary>单步启动命令与检查项（尚未运行）</summary>
+<p>先确认设备分配和可见范围，加载匹配的 CANN、Omni Ops、HyperMulticore、ops-transformer 与训练 Python 环境。使用工作区独立输出目录。仓库在线 YAML 已设置 epochs=1，根据<a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/hyper_parallel/trainer/config/training.py#L55">配置校验</a>只覆盖 max_steps，避免混用 train_iters。</p>
+<pre><code># 在已激活依赖的独立 Bash 会话中执行。MODEL_DIR 指向已确认的模型资源。
+set -eu
+cd /data/wrk/hyper-parallel
+: "${MODEL_DIR:?}" "${OPS_TRANSFORMER_ROOT:?}"
+test -s "$MODEL_DIR/config.json"
+test -s "$MODEL_DIR/tokenizer.json"
+test -s "$MODEL_DIR/tokenizer_config.json"
+test -r "$OPS_TRANSFORMER_ROOT/install/vendors/custom_transformer/bin/set_env.bash"
+command -v hyper_multicore_set_env.bash
+export PYTHON_BIN="$(command -v python)"
+test -x "$PYTHON_BIN"
+export NPROC_PER_NODE=8 RUN_NAME=v41_text_8p_step1
+OUTPUT_DIR=$(mktemp -d /data/wrk/ai_runs/v41-text-8p.XXXXXXXX)
+export OUTPUT_DIR
+echo "$OUTPUT_DIR"
+bash examples/training_demo/deepseek_v41/run_deepseek_v41_online.sh \
+  "$MODEL_DIR" --training.max_steps=1 --checkpoint.restore_from=null \
+  --memory.enable=false --profiler.enable=false</code></pre>
+<p>预期完成一次 optimizer 更新，检查退出码、各 rank 日志、有限的 loss 与 grad norm、实际参数变化和 LMHead 调用形状。首次试跑关闭显存快照与 profiler。正式采集另行预热，分开运行显存、时间线和重复计时测试。</p>
+</details>
 <h4 id="cases">测试矩阵</h4>
 <p>优先采集一组真实训练配置，再围绕单个变量补充测试。T 为展平后的 token 数，H 为隐藏维度，V 为全局词表大小，P 为词表并行组大小，C 为每块最多处理的 token 数。</p>
 <div class="grid"><table><thead><tr><th scope="col">用例</th><th scope="col">执行方式</th><th scope="col">主要观察项</th></tr></thead><tbody>
@@ -205,7 +231,7 @@ nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 3
 <p>每步取各 rank 耗时的最大值，再对各步统计中位数与 P95。有效吞吐量为全局有效 token 数除以对应的墙钟时间，同一词表并行组内重复的 token 只统计一次。若基线 OOM，单列容量收益，仅在双方都能运行的配置上报告耗时差。</p>
 <h4 id="baseline-results">基线记录与完成条件</h4>
 <div class="grid"><table><thead><tr><th scope="col">记录项</th><th scope="col">当前进展</th><th scope="col">待归档证据</th></tr></thead><tbody>
-<tr><td>环境与输入</td><td>待确认</td><td>目标训练代码版本、配置、硬件拓扑、输入校验值</td></tr>
+<tr><td>环境与输入</td><td>已核对配置，待验证环境</td><td>目标训练代码版本、配置、硬件拓扑、输入校验值</td></tr>
 <tr><td>数值参考</td><td>待运行</td><td>FP32 参考值与现有路径误差，附梯度和更新结果</td></tr>
 <tr><td>显存与性能</td><td>待运行</td><td>各 rank 的阶段峰值、整步峰值、逐步计时与吞吐</td></tr>
 <tr><td>Profiling</td><td>待运行</td><td>原始 timeline、Host 提交统计、设备 kernel 和 HCCL 明细</td></tr>
@@ -252,6 +278,7 @@ nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 3
 <p>按日期追加当天已完成的工作、对应证据和下一步。实测记录关联运行编号与原始数据，保留失败和 OOM 记录。</p>
 <div class="grid"><table><thead><tr><th scope="col">日期</th><th scope="col">当天进展与证据</th><th scope="col">下一步</th></tr></thead><tbody>
 <tr><td>2026-12-17</td><td>核对<a href="mega_lm_head_design.html">融合设计</a>（<a href="https://github.com/PlutoWangVip/hyper-parallel-docs/commit/9d29babeb99f06c5f2d6cb4f39a03ece351eb447">9d29bab</a>）和开发分支起点 <a href="https://github.com/PlutoWangVip/hyper-multicore/tree/2ebbd58db1bdfc57012664342e118b24ad0ea082">2ebbd58</a>。检查独立工作区 codex/mega-lm-head 的训练对照与双卡显存测试，整理开发流程、测试矩阵和五项验收缺口。尚未实测</td><td>确认模型及训练仓库、验收设备和算子入口，准备统一的 Benchmark 命令</td></tr>
+<tr><td>2026-12-17</td><td>选定 DeepSeek V4.1 纯文本示例，核对 LMHead、CE 与重算配置。在 A5 只读核对两套模型资产、依赖版本、启动脚本语法和 8 卡拓扑整除条件。未启动训练。</td><td>确认兼容的训练环境和算子包，设备可用后运行单步检查。正式验收规模待定。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
