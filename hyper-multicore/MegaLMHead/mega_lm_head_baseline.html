@@ -105,6 +105,15 @@ main .num td:first-child,main .num th:first-child{text-align:left}
 .num .meas td:first-child{color:var(--sea)}.num .meas{background:#f0f9f7}
 @media(max-width:670px){.stats,.flow{grid-template-columns:1fr}.stats>div{display:grid;grid-template-columns:1fr auto;align-items:center;padding:10px 15px}.stats small{grid-column:1/-1}.flow>div:not(:last-child):after{content:"↓";top:auto;bottom:-30px;right:50%}.row{grid-template-columns:74px 1fr 93px;gap:5px;font-size:13px}}
 @media print{.stats,.flow{grid-template-columns:repeat(3,1fr);break-inside:avoid}.scroll svg{min-width:0}.stats b{font-size:16pt}.stats small,.flow span,figcaption,.row{font-size:9pt}.plot{padding:8px 12px}figure{max-width:100%}body{-webkit-print-color-adjust:exact}.flow>div{padding:8px}.grid{break-inside:avoid}}
+.lane{display:grid;grid-template-columns:.8fr 1fr 1.45fr 1.25fr 1.2fr;gap:18px;padding:16px;align-items:stretch;text-align:center;font-size:14px;line-height:1.6}
+.lane+.lane{border-top:1px solid var(--line)}
+.lane b,.lane span{display:flex;justify-content:center;flex-direction:column;position:relative}
+.lane small{font-weight:400;color:var(--muted)}
+.lane span{padding:10px 3px;background:#e7f3fa;color:#18496e;border-radius:6px}
+.lane .comm{background:#fff2dc;color:#814400}
+.lane span:not(:last-child)::after{content:"→";position:absolute;right:-16px;color:#53687c;top:50%;transform:translateY(-50%)}
+@media screen and (max-width:720px),screen and (min-width:961px) and (max-width:1110px){.paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.lane{grid-template-columns:1fr;grid-template-rows:auto repeat(4,1fr);padding:10px;gap:16px;font-size:13px}.lane+.lane{border:0}.paths figcaption{grid-column:1/-1}.lane span:not(:last-child)::after{content:"↓";top:auto;bottom:-18px;right:50%;transform:translateX(50%)}}
+@media print{.lane{font-size:9pt;padding:8px;gap:16px}.lane span{padding:6px 2px}}
 </style>
 </head>
 <body>
@@ -118,7 +127,10 @@ main .num td:first-child,main .num th:first-child{text-align:left}
 <a class="l3" href="#timing">3.1 耗时与显存</a>
 <a class="l3" href="#accuracy">3.2 回放精度</a>
 <a class="l2" href="#launch">4. Kernel Launch 与通信</a>
-<a class="l2" href="#archive">5. 复测与原始记录</a></nav>
+<a class="l3" href="#launch-path">4.1 单卡与双卡的计算路径</a>
+<a class="l3" href="#launch-rank">4.2 两个 rank 的提交差异</a>
+<a class="l2" href="#implications">5. 对融合设计的启示</a>
+<a class="l2" href="#archive">6. 复测与原始记录</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 性能基线</h1>
 <p><strong>DeepSeek V4.1 · Ascend A5 双卡实测</strong>　完成 8 步训练，并从第 8 步提取 LMHead 的输入、权重和标签，供单卡与双卡回放。以下结果记录融合开发前的原生路径，供后续同配置对照。</p>
@@ -194,8 +206,45 @@ main .num td:first-child,main .num th:first-child{text-align:left}
 <tr><td>HCCL AllReduce 入队事件</td><td>0</td><td>5</td><td>5</td></tr>
 </tbody></table></div>
 <p>Profiler 范围包含计时脚本的同步屏障，不能把 5 次入队全归给 CE。Host 提交和设备执行可能重叠，API 累计耗时不能直接视为可节省的端到端时间。</p>
-<div class="hint"><strong>为什么两个 rank 的记录数不同？</strong>　样本的 2048 个标签全部命中 Rank 0 的词表分片，Rank 1 命中 0 个。原生 CE 会根据本地有效标签执行不同分支，这可能解释部分差异。正式验收应补测标签覆盖两个分片的样本。</div>
-<h2 id="archive">5. 复测与原始记录</h2>
+<h3 id="launch-path">4.1 为什么双卡每个 rank 的 Launch 更多？</h3>
+<p><strong>关键差异在交叉熵的实现。</strong>每张卡都执行 3 次 MatMulV3，分别用于输出投影、dX 和 dW。单卡一次就能看到完整词表，双卡需要交换全局统计量，还要判断哪些标签落在自己的分片。双卡的 70 次和 49 次是各自的 Host 提交数，比较时应分别与单卡的 12 次对照。</p>
+<figure class="paths">
+<div class="lane"><b>单卡 TP1<small>完整词表</small></b><span>投影<br>129280 列</span><span>LogSoftmaxV2<br>行内归一化</span><span>NLLLoss<br>提取目标并求损失</span><span>原生 CE 反向<br>计算 dX、dW</span></div>
+<div class="lane"><b>双卡 TP2<small>每个 rank</small></b><span>本地投影<br>64640 列</span><span class="comm">全局最大值与指数和<br>两次 AllReduce</span><span class="comm">筛选本地标签<br>归约局部损失</span><span class="comm">本地反向与 dW<br>归约 dX</span></div>
+<figcaption>图 5　同一批 token 的两条计算路径。橙色标出需要跨卡协作的阶段，每个方框可以包含多次 Kernel Launch。</figcaption></figure>
+<p>本次使用 <strong>Eager（即时执行）</strong>，训练配置为 <code>compile.enabled=false</code>，独立回放也直接调用 PyTorch 算子。框架按程序调用顺序调度运算。单个算子内部仍可以融合多项计算，Python 调用次数与设备 Kernel 数量并不一一对应。</p>
+<ul>
+<li><strong>单卡归一化。</strong>每个 token 的全部 logits 在同一张卡上。Profiler 只记录到一次 LogSoftmaxV2，求最大值、减最大值、取指数、求和与取对数都在这一算子内完成。NLLLoss 和二者的反向各有独立记录。</li>
+<li><strong>双卡归一化。</strong>每张卡只看到半个词表。先对本地最大值做 AllReduce MAX，再减去全局最大值、取指数并求本地和，随后做 AllReduce SUM 得到全局分母。当前实现把这些步骤写成多个张量运算，Trace 中分别出现 Sub、Exp、ReduceSum 和 Log 等任务。</li>
+<li><strong>损失与梯度。</strong>各卡按标签归属提取目标项，归约局部损失。反向在本卡计算 dLogits 和 dW，并将各分片对 dX 的贡献相加。本次回放中这两次归约加上归一化的两次归约，共有 4 次算法所需的 AllReduce。Profiler 还覆盖了一次计时屏障。</li>
+</ul>
+<h3 id="launch-rank">4.2 为什么两个 rank 相差 21 次提交？</h3>
+<p>本次 2048 个标签全部在 Rank 0 的词表范围 <code>[0, 64640)</code> 内。Rank 1 负责 <code>[64640, 129280)</code>，没有命中标签。它仍需参与全局归一化和梯度计算，但会跳过部分目标索引操作。</p>
+<div class="grid"><table class="num"><thead><tr><th scope="col">设备任务类型（节选）</th><th scope="col">单卡</th><th scope="col">双卡 R0</th><th scope="col">双卡 R1</th></tr></thead><tbody>
+<tr><td>MatMulV3</td><td>3</td><td>3</td><td>3</td></tr>
+<tr><td>LogSoftmaxV2 / LogSoftmaxGrad</td><td>1 / 1</td><td>0 / 0</td><td>0 / 0</td></tr>
+<tr><td>NLLLoss / NLLLossGrad</td><td>1 / 1</td><td>0 / 0</td><td>0 / 0</td></tr>
+<tr><td>Sub / Exp / ReduceSum</td><td>0 / 0 / 0</td><td>5 / 2 / 4</td><td>4 / 2 / 2</td></tr>
+<tr><td>NonZero / Index / IndexPutV2</td><td>0 / 0 / 0</td><td>5 / 6 / 1</td><td>0 / 0 / 0</td></tr>
+<tr><td>Cast</td><td>2</td><td>8</td><td>6</td></tr>
+<tr><td>HCCL 相关设备任务</td><td>0</td><td>10</td><td>10</td></tr>
+<tr><td><strong>全部设备任务（含未列项）</strong></td><td>12</td><td>75</td><td>54</td></tr>
+</tbody></table></div>
+<p>在 HyperParallel 的 <code>hyper_parallel/components/losses/_vocab_parallel_cross_entropy.py</code> 中，<code>distributed_log_softmax</code> 负责归一化。前向的 <code>target_mask.any()</code> 和反向的 <code>in_vocab_mask.any()</code> 分别决定是否提取目标概率、更新目标位置梯度。</p>
+<p class="note">上表统计设备侧记录。索引类任务只出现在 Rank 0，与源码分支相符。仅凭汇总计数无法把 21 次 Host 提交差值逐项归因。两轮均观察到相同的提交次数，但只覆盖了这一种标签分布。</p>
+<h2 id="implications">5. 对 MegaLMHead 融合设计的启示</h2>
+<p><strong>单卡优先验证显存和数据读写，双卡还要验证提交开销与通信等待。</strong>本轮单卡 12 次 Launch，前反向中位耗时 8.98 ms。双卡每个 rank 提交 70 或 49 次，耗时却为 7.84 ms。词表切分使每卡投影列数减半，因此不能单凭 Launch 数量判断运行快慢。</p>
+<div class="grid"><table><thead><tr><th scope="col">优化方向</th><th scope="col">单卡关注点</th><th scope="col">双卡新增关注点</th></tr></thead><tbody>
+<tr><td>分块输出投影</td><td>分块生成并消费 logits，缩短大张量的驻留时间</td><td>按本卡词表分片组织分块，检查局部 logits 的峰值</td></tr>
+<tr><td>CE 计算融合</td><td>复用块内统计量，减少中间张量写回与重读</td><td>在两次全局归约之间融合本地计算，减少独立小算子</td></tr>
+<tr><td>标签处理</td><td>将目标列提取并入块内计算</td><td>将词表归属判断与目标索引处理合并，比较不同标签分布下的负载差异</td></tr>
+<tr><td>通信与同步</td><td>完整词表本地计算，无需跨卡归约</td><td>保留全局归一化、损失和 dX 的数学语义，评估跨块计算与通信重叠</td></tr>
+<tr><td>反向融合</td><td>生成 dLogits 后尽早用于 dX、dW，减少完整梯度驻留</td><td>在分片内累积 dW，检查局部 dX 归约的时机与代价</td></tr>
+<tr><td>Host 提交</td><td>以 12 次为本样本的对照，检查分块增加是否引入额外提交</td><td>按 rank 对照 70 / 49 次，分开记录 Megakernel 内任务和外部通信提交</td></tr>
+</tbody></table></div>
+<div class="hint"><strong>融合后的验证方法</strong>　固定输入和并行度，只改变分块大小，逐点记录每个 rank 的 Launch 次数、增量峰值显存和前反向总耗时。再补测标签分布跨越两个分片的样本。验收时在同一组卡上交替运行原生与融合路径，结合 Loss、dX、dW 和整步吞吐判断收益。</div>
+<p class="note">以上为待验证的优化方向。完整模型本次使用 TP1，双卡回放的通信收益需在启用词表并行的模型配置下另行验证。详见<a href="mega_lm_head_design.html">融合算子方案设计</a>。</p>
+<h2 id="archive">6. 复测与原始记录</h2>
 <p>在 A5 的 <code>/data/wrk/hp-dsv41/bench/</code> 下，<code>runs/</code> 保存各次运行记录。配置使用 <code>model2.yaml</code>，训练入口为 <code>capture_train.py</code>，算子入口为 <code>replay.py</code>。下表只列成功完成的基线任务。</p>
 <div class="grid"><table><thead><tr><th scope="col">任务</th><th scope="col">runs/ 下的目录</th><th scope="col">主要证据</th></tr></thead><tbody>
 <tr><td>模型训练</td><td><code>20261217-193328-model-2</code></td><td>metrics0/1.jsonl、lmhead.pt、sample.sha256、verified.txt</td></tr>
