@@ -83,6 +83,12 @@ nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 3
 .road li:first-child .nodes span{background:#e9f7f3;color:#005c55;border-color:#cdeae2}
 @media(max-width:760px){.road{gap:16px}.road li{display:block}.phase{padding:6px 12px}.road li:not(:last-child) .phase::after{display:none}.nodes{margin-top:6px;gap:13px}.nodes span{font-size:13px;padding:5px 3px}.nodes span+span::before{left:-14px}.meta{font-size:13px}h1{word-break:normal}}
 @media print{.road,.hint{break-inside:avoid}.phase{font-size:10pt}.road li{grid-template-columns:142px 1fr}.nodes span{font-size:9pt}details pre{font-size:9pt;break-inside:auto}.grid{overflow:visible}main{padding:0}table{font-size:9pt}td code{font-size:8pt}tr{break-inside:avoid}body{print-color-adjust:exact}}
+.lmmap{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0;break-inside:avoid}
+.lmmap div{background:#e8f4ff;border-left:4px solid #22729c;padding:14px;color:#144363}
+.lmmap .outside{background:#fff4de;border-color:#cf8823;color:#794619}
+.lmmap span{display:block;font-size:14px;margin-top:6px}
+@media(max-width:700px){.lmmap{grid-template-columns:1fr}}
+main td{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -103,18 +109,25 @@ nav a.l4{font-size:13px;font-weight:400;color:var(--muted);padding:4px 5px 4px 3
 <a class="l4" href="#comm">测量方法 · 词表并行通信</a>
 <a class="l4" href="#timing">测量方法 · 算子与整步性能</a>
 <a class="l4" href="#baseline-results">基线记录与完成条件</a>
+<a class="l4" href="#selected">当前基线 · H=5120</a>
+<a class="l3" href="#implementation">第二步　开发融合算子</a>
+<a class="l4" href="#capability">2.1　框架能力与缺口</a>
+<a class="l4" href="#mapping">2.2　计算任务与通信边界</a>
+<a class="l4" href="#files">2.3　代码修改清单</a>
+<a class="l4" href="#tasks">2.4　开发依赖与验证顺序</a>
 <a class="l2" href="#acceptance">3. 最终验收项</a>
 <a class="l3" href="#results">验收对照表</a>
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
-<p><strong>当前进度　第一步 · 已完成双卡基线采集</strong>　DeepSeek V4.1 裁剪模型在 A5 上完成 8 步训练，并使用第 8 步采集的输入完成单卡和双卡 LMHead 回放。详见<a href="mega_lm_head_baseline.html">性能基线报告</a>。正式验收规模待定。</p>
-<div class="meta">更新于 2026-12-17　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<p><strong>当前进度　第二步 · 已完成实现方案分析</strong>　选定<a href="mega_lm_head_baseline_h5120.html">H=5120 基线</a>，已核对框架能力、计算任务和代码落点。下一项为<a href="#tasks">A5 稠密 GEMM 验证</a>，尚未开始算子编码。</p>
+<div class="meta">更新于 2026-12-18　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <h2 id="plan">1. 整体开发流程</h2>
-<ol class="road" aria-label="从基线采集到最终验收的开发顺序"><li aria-current="step"><div class="phase"><b>01</b>测性能基线</div><div class="nodes"><span>确认模型与配置</span><span>搭建 Benchmark</span><span>运行现有路径</span><span>归档基线数据</span></div></li><li><div class="phase"><b>02</b>开发融合算子</div><div class="nodes"><span>实现分块投影与 CE</span><span>接入反向与通信</span><span>接入目标模型</span></div></li><li><div class="phase"><b>03</b>验证训练结果</div><div class="nodes"><span>复用基线输入</span><span>对照 loss、梯度和更新</span><span class="loop">↩ 超差则回到算子实现</span></div></li><li><div class="phase"><b>04</b>性能调优</div><div class="nodes"><span>定位耗时和峰值</span><span>调整块长与任务编排</span><span class="loop">↻ 复测精度和性能</span></div></li><li><div class="phase"><b>05</b>模型验收</div><div class="nodes"><span>在真实模型上成对复测</span><span>核对验收项</span><span>形成评审报告</span></div></li></ol>
-<div class="hint"><strong>当前要解决的问题</strong>　先确认现有 LMHead 的显存峰值发生在哪里、Host 提交和跨卡通信各花多少时间。保留相同输入和测量条件，供融合实现复测时逐项对照。</div>
+<ol class="road" aria-label="从基线采集到最终验收的开发顺序"><li><div class="phase"><b>01</b>测性能基线</div><div class="nodes"><span>确认模型与配置</span><span>搭建 Benchmark</span><span>运行现有路径</span><span>归档基线数据</span></div></li><li aria-current="step"><div class="phase"><b>02</b>开发融合算子</div><div class="nodes"><span>实现分块投影与 CE</span><span>接入反向与通信</span><span>接入目标模型</span></div></li><li><div class="phase"><b>03</b>验证训练结果</div><div class="nodes"><span>复用基线输入</span><span>对照 loss、梯度和更新</span><span class="loop">↩ 超差则回到算子实现</span></div></li><li><div class="phase"><b>04</b>性能调优</div><div class="nodes"><span>定位耗时和峰值</span><span>调整块长与任务编排</span><span class="loop">↻ 复测精度和性能</span></div></li><li><div class="phase"><b>05</b>模型验收</div><div class="nodes"><span>在真实模型上成对复测</span><span>核对验收项</span><span>形成评审报告</span></div></li></ol>
+<div class="hint"><strong>当前要解决的问题</strong>　验证 A5 上的 BF16 稠密投影、两路梯度与 FP32 累加，再确认分块调度能否控制临时存储和 Host 提交。</div>
 <h2 id="records">2. 分步开发记录</h2>
 <h3 id="baseline">第一步　测性能基线</h3>
+<p>以下保留起初的配置讨论和试跑计划。当前对照以本节末尾的<a href="#selected">H=5120 双卡实测</a>为准。</p>
 <p><strong>本步目标</strong>　得到一组可复现的目标模型训练数据，包括精度参考值、显存快照、逐步耗时和 Host / NPU timeline。采集完成后，将运行编号、配置和结果补入<a href="#baseline-results">基线记录</a>。</p>
 <h4 id="questions">基线选择与源码结论</h4>
 <div class="grid"><table><thead><tr><th scope="col">已讨论的问题</th><th scope="col">当前结论</th></tr></thead><tbody>
@@ -266,6 +279,66 @@ bash examples/training_demo/deepseek_v41/run_deepseek_v41_online.sh \
 <p>参考与对照运行编号 / 结果摘要 / 异常原因 / 后续动作</code></pre></p>
 </details>
 <!-- 后续开发步骤追加在此处，保留前序结果和运行编号。 -->
+<h4 id="selected">当前基线 · H=5120</h4>
+<p>2026-12-18 选定<a href="mega_lm_head_baseline_h5120.html">H=5120 实测报告</a>作为开发对照。前文的 8 卡配方与<a href="mega_lm_head_baseline.html">H=1280 记录</a>保留供追溯。模型训练使用 4 层、8 个路由专家、DP2、EP2、TP1。第 8 步采集同一份 X、W、labels 和上游梯度，分别回放 TP1 和 TP2。模型级双卡结果只覆盖 TP1。</p>
+<div class="grid"><table><thead><tr><th scope="col">原生路径</th><th scope="col">输入与计时范围</th><th scope="col">耗时中位数</th><th scope="col">每卡显存</th><th scope="col">Host Launch</th></tr></thead><tbody>
+<tr><td>模型训练</td><td>每步 32768 token，第 3–7 步</td><td>4.240 s / 步</td><td>峰值 34.64 GiB</td><td>未按整步统计</td></tr>
+<tr><td>TP1 回放</td><td>4096 token，投影与 CE 前反向</td><td>46.22 ms</td><td>峰值增量 6076.00 MiB</td><td>12 次</td></tr>
+<tr><td>TP2 回放</td><td>同一批 token，每卡 64640 列</td><td>28.18 ms</td><td>峰值增量 4562.08 MiB</td><td>70 / 49 次</td></tr>
+</tbody></table></div>
+<p>回放开启投影检查点。后续在相同 TP 度下成对复测，避免把设备数量的差异记为融合收益。原始样本全部标签命中 rank 0，需另加标签跨分片的正确性测试。</p>
+<h3 id="implementation">第二步　开发融合算子</h3>
+<p>已完成源码分析与任务拆解。以下依据 HyperMulticore <code>2ebbd58</code> 和 HyperParallel <code>1cf46869</code>。文件链接指向已存在的实现，新接口名称为开发建议。尚未生成或运行 MegaLMHead 的 NPU 制品。</p>
+<h4 id="capability">2.1　框架能力与缺口</h4>
+<div class="hint"><strong>先验证稠密 GEMM。</strong>两个 MegaMoE worker 虽然都分发 TASK_MATMUL，但 <a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/hyper_mega_moe/op_kernel/worker_kernel.cpp#L97">前向</a>和<a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/hyper_mega_moe_grad/op_kernel/worker_kernel.cpp#L110">反向</a>的 ExecuteMatmul 函数体均为空。仅注册任务无法生成正确的投影输出。</div>
+<div class="grid"><table><thead><tr><th scope="col">能力</th><th scope="col">源码证据</th><th scope="col">开发结论</th></tr></thead><tbody>
+<tr><td>任务编排与同步</td><td><a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/modules/mega_mhc/graph.py#L60">build_event_layout</a> 和 <a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/modules/mega_mhc/graph.py#L428">build_mega_mhc_graph</a> 分开安排 AIC、AIV 任务，<a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/hyper_mega_mhc/op_kernel/worker_kernel.cpp#L83">KernelWorkerBase</a> 负责设备执行。</td><td>复用调度机制。新增每块的生产、消费和复用事件，检查任务容量、事件计数及尾块。</td></tr>
+<tr><td>BF16 矩阵乘</td><td><a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/common/mega_moe/adapters/arch35/gmm/bf16_worker.h#L45">ExecuteGmmTask</a> 读取专家分组边界，支持转置描述，TN 路径输出局部 dW。</td><td>评估复用底层 GEMM。稠密张量偏移、分片布局及跨块 FP32 累加需要单独实现和验证。</td></tr>
+<tr><td>向量计算</td><td>MegaGate 的 <a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/hyper_mega_gate/op_kernel/route_pipeline.h#L108">Exp</a> 提供指令用例。门控输出与 CE 的归一化范围不同。</td><td>新增 FP32 行最大值、指数和、标签定位和 dlogits。词表需分片读取，跨片合并行统计。</td></tr>
+<tr><td>临时存储</td><td>已有任务描述和 tiling 机制，不会自动判断 logits 的最后一次读取。</td><td>按实际块长规划 workspace。前向等统计完成，反向等 dX 与 dW 都读完才允许覆盖。</td></tr>
+<tr><td>词表并行</td><td>HyperParallel 的 _vocab_parallel_cross_entropy.py 已提供分布式 CE 对照。</td><td>复用 PyTorch 进程组与 HCCL。在组件外层合并统计量，不引入设备内 SHMEM 归约。</td></tr>
+<tr><td>框架接入</td><td><a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/modules/mega_mhc/function.py#L189">_HyperMegaMhcFunction</a> 组织求导，<a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/torch/csrc/mega_mhc.cpp#L114">PrivateUse1 与 Meta</a> 分别处理设备执行和形状推导。</td><td>复用接入方式。新增前反向算子签名、输出分配和保存张量规则。</td></tr>
+<tr><td>A5 兼容性</td><td><a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/hyper_mega_mhc/op_host/hyper_mega_mhc_def.cpp#L67">AddConfig("ascend950")</a> 声明目标平台，<a href="https://github.com/PlutoWangVip/hyper-multicore/blob/2ebbd58db1bdfc57012664342e118b24ad0ea082/hyper_multicore/ops/hyper_mega_moe_grad/op_kernel/worker_kernel.cpp#L203">arch35 分支</a> 另有架构与 dtype 条件。</td><td>逐项验证编译、加载、实际指令分支和数值。H=5120 原生训练关闭了三个 Mega 组件，无法证明新算子兼容。</td></tr>
+</tbody></table></div>
+<h4 id="mapping">2.2　计算任务与通信边界</h4>
+<p>沿用<a href="mega_lm_head_design.html#section-1-2">设计方案</a>。T=4096，H=5120，V=129280，Vp 为每卡词表宽度，c 为当前块实际行数。前向和反向各提交一次 Megakernel 是设计目标。图中每个方框表示一组计算，实际 Launch 次数以 Trace 为准。</p>
+<figure class="lmmap"><div><b>前向 Megakernel · NPU 内循环</b><span>AIC　X[b] × Wᵣᵀ → logits</span><span>AIV　行最大值、指数和、目标列</span></div>
+<div class="outside"><b>前向外部 · 整批</b><span>MAX → 重标定与打包 → SUM</span><span>逐 token loss → 模型归约</span></div>
+<div><b>反向 Megakernel · NPU 内循环</b><span>AIC 重算 logits → AIV 生成 dlogits</span><span>AIC　写 dXᵣ、累加 dWᵣ</span></div>
+<div class="outside"><b>反向外部 · 整批</b><span>SUM 合并 dXᵣ</span><span>返回 dX 和本地 dWᵣ</span></div></figure>
+<div class="grid"><table><thead><tr><th scope="col">阶段</th><th scope="col">输入、输出和计算</th><th scope="col">依赖与释放条件</th></tr></thead><tbody>
+<tr><td>前向投影</td><td>AIC 用 BF16 计算 [c,H] × [H,Vp]，得到 [c,Vp]。</td><td>任务完成后通知 AIV，Host 不逐块发起 MatMul。</td></tr>
+<tr><td>行统计</td><td>AIV 用 FP32 计算 mᵣ=max(z)、sᵣ=Σexp(z−mᵣ)，提取本地目标值 tᵣ。</td><td>词表分片合并时先统一最大值再累加指数和。保存每行统计后释放当前 logits。</td></tr>
+<tr><td>前向归约</td><td>MAX 得 m。打包 sᵣ·exp(mᵣ−m) 与目标项。仅命中有效标签的 rank 写 tᵣ−m，其他写零。SUM 得 s 和 u，loss=log(s)−u。</td><td>保留本地最大值直到重标定完成。忽略行 loss 置零。保存 X、Wᵣ、labels 引用及全局 m、s。</td></tr>
+<tr><td>反向重算</td><td>AIC 重算 z。AIV 在 FP32 下计算 g·(exp(z−m)/s−目标列指示值)，再转 BF16。</td><td>g 是每个位置的上游梯度。忽略行清零。未命中标签的分片仍有概率项。</td></tr>
+<tr><td>两路梯度</td><td>AIC 计算 dXᵣ=dZᵣ·Wᵣ，以及 dWᵣ+=dZᵣᵀ·X[b]。同一权重分片按块有序累加，FP32 累加结束后转 BF16。</td><td>dZᵣ 的两个消费者均完成后复用缓冲区。仅求一路梯度时同步减少等待数，避免死锁。</td></tr>
+<tr><td>反向归约</td><td>所有块写完后，组内 SUM 合并 [T,H] 的 BF16 dXᵣ。</td><td>只在 TP&gt;1 且需要 dX 时执行。模型侧不得再次归约，dWᵣ 保持分片。</td></tr>
+</tbody></table></div>
+<p><strong>通信预算</strong>　TP1 跳过集合通信。TP2 同时求两路梯度时，目标为整批 MAX 16 KiB、打包 SUM 32 KiB、dX SUM 40 MiB。这里按输入张量计算，实际链路流量取决于通信算法。原生 TP2 有 4 次算法归约，合并指数和与目标项后预计为 3 次。回放 barrier 单列，块数增加时检查通信与 Host 提交是否保持稳定。</p>
+<p><strong>显存风险</strong>　若整张本地 dW 用 FP32 累加，TP1 需 2525 MiB，TP2 每卡需 1262.5 MiB。该项随词表宽度变化，缩小 token 块无法消除。实测需覆盖累加区与 BF16 输出同时存在的时段，并检查是否产生额外的整张局部 dW 副本。</p>
+<h4 id="files">2.3　代码修改清单</h4>
+<p>下表路径相对 <code>hyper_multicore/</code>。按 MegaMHC 的 Python → PyTorch → ACLNN → worker 调用链组织。新任务仅在需要新语义时扩展共享枚举，保留原有编号和其他算子的执行行为。</p>
+<div class="grid"><table><thead><tr><th scope="col">拟变更位置</th><th scope="col">建议接口与职责</th><th scope="col">对照入口</th></tr></thead><tbody>
+<tr><td>新增 modules/mega_lm_head/ 下的 __init__.py、module.py、function.py，修改包根 __init__.py</td><td>MegaLMHead.forward(X, weight, labels) 接收已有权重，组、块长和 ignore_index 由组件配置。_MegaLMHeadFunction.forward / backward 负责整批通信、保存张量和返回梯度。</td><td>modules/mega_mhc/function.py 的 _HyperMegaMhcFunction</td></tr>
+<tr><td>新增 modules/mega_lm_head/ 下的 plan.py、graph.py</td><td>build_mega_lm_head_plan 与 build_forward_graph、build_backward_graph 生成块偏移、AIC/AIV 任务和事件。缓存键包含设备、形状、dtype、块长、梯度需求，不缓存本批数据。</td><td>MegaMhcPlan、build_mega_mhc_grad_graph</td></tr>
+<tr><td>联动 scheduler/config.py 与 ops/runtime/runtime_config.hpp</td><td>为专用任务同步分配 TaskType，核对序列化布局、任务总数和事件容量。</td><td>Python 与 C++ 两侧的 TaskType</td></tr>
+<tr><td>修改 torch/ops.py、torch/CMakeLists.txt，新增 torch/csrc/registration_lm_head.cpp、mega_lm_head.cpp</td><td>注册 mega_lm_head 和 mega_lm_head_grad，提供 Meta、PrivateUse1 实现，桥接 ACLNN。Python 包装层不循环提交分块任务。</td><td>torch/csrc/registration_mhc.cpp、mega_mhc.cpp</td></tr>
+<tr><td>新增 ops/hyper_mega_lm_head/ 和 ops/hyper_mega_lm_head_grad/</td><td>op_graph 声明原型，op_host 提供 def、infershape、tiling 和 op_api，op_kernel/worker_kernel.cpp 分发稠密投影、行统计、dlogits、dX、dW 任务。</td><td>ops/hyper_mega_mhc/ 与对应 grad 目录</td></tr>
+<tr><td>修改 _build/artifacts.py、_build/assemble_multicore_source.py</td><td>核对算子清单和组装文件检查，确保前反向制品均能安装、加载并运行在 ascend950。</td><td>既有 hyper_mega_mhc 与 grad 条目</td></tr>
+<tr><td>仓库根目录新增 tests/ut/modules/mega_lm_head/、tests/torch/_test_mega_lm_head.py</td><td>分别验证任务图和 NPU 数值。先比对独立工作区原型的可复用用例，再加入 TP、显存与 Trace 检查。</td><td>tests/ut/modules/mega_mhc/test_mega_mhc_graph.py</td></tr>
+</tbody></table></div>
+<p><strong>HyperParallel 接入点</strong>　<a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/hyper_parallel/models/deepseek_v41/modeling_deepseek_v41.py#L1334">DeepseekV41ForCausalLM.forward</a> 调用父类后才拿到输出。在这里事后替换 loss 仍会生成完整 logits。拟在 <code>hyper_parallel/models/deepseek_v41/adapter/mega_lm_head.py</code> 新增显式启用的训练路径，参考同目录 <a href="https://github.com/mindspore-ai/hyper-parallel/blob/1cf468691e80dee6249afee2f3851b59c071d8ac/hyper_parallel/models/deepseek_v41/adapter/chunk_loss.py#L36">_chunk_loss_forward</a>，在主干返回后直接消费 hidden states 和原 lm_head.weight。当前基线未启用 Chunk Loss，接入测试必须证明新路径确实命中。</p>
+<p>沿用模型的标签对齐、有效 token 计数和 loss 归约，检查 FSDP 权重聚合钩子及辅助损失。需要完整 logits、标签平滑、词表填充或分片不兼容时保留原路径。组内各 rank 在进入通信前必须选择相同路径。</p>
+<h4 id="tasks">2.4　开发依赖与验证顺序</h4>
+<div class="grid"><table><thead><tr><th scope="col">任务与依赖</th><th scope="col">实现内容</th><th scope="col">完成证据</th></tr></thead><tbody>
+<tr><td>A · 可立即开始</td><td>打通 A5 编译、注册与最小 worker。用 X、W、dZ 验证投影 NT、dX 的 NN、dW 的 TN。</td><td>三路输出与参考逐项对齐。用两个不同 token 块验证累加而非覆盖。保存实际编译命令、架构、退出码及误差。</td></tr>
+<tr><td>B · 依赖 A</td><td>构造前向任务图，完成行统计和 TP1 的逐 token CE。</td><td>单块、多块、非整除尾块、极值、忽略行均与 FP32 参考比较。检查统计结束后才覆盖 logits。</td></tr>
+<tr><td>C · 依赖 B</td><td>实现反向重算、dZ、两路梯度和缓冲区复用。</td><td>用非均匀上游梯度检查 dX、dW。覆盖冻结权重、仅求 dW、全部忽略及重复运行。检查无越界与事件等待停滞。</td></tr>
+<tr><td>D · 依赖 B、C</td><td>接入 TP2 的两次前向归约和一次 dX 归约。</td><td>以完整词表为参考，分别检查两个 rank 的 loss、dX 和 dW 分片。覆盖标签 64639 / 64640、单侧命中和跨片命中。</td></tr>
+<tr><td>E · 依赖 D</td><td>在同一设备配置下分别回放原生与融合算子，改变块长。</td><td>先比较误差，再采集 P50、P95、峰值增量和 Trace。按 rank 核对 Host 提交次数、通信次数及等待，检查重算代价。</td></tr>
+<tr><td>F · 依赖 E 的正确性结果</td><td>接入 DeepSeek V4.1，固定初始参数、数据顺序和并行配置，重复 8 步训练。</td><td>核对首步参数更新、多步 loss、梯度及有效 token 数。记录第 3–7 步的耗时与峰值。TP2 模型集成需另建同配置对照。</td></tr>
+</tbody></table></div>
+<div class="hint"><strong>下一项工作　A5 稠密 GEMM 验证</strong>　若现有底层实现无法直接表达稠密偏移或有序累加，就在 MegaLMHead worker 中补齐。先证明计算和写回正确，再开展整条流水线调优。</div>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。目标模型、精度容差和性能预算应在采集基线前确定。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -278,16 +351,16 @@ bash examples/training_demo/deepseek_v41/run_deepseek_v41_online.sh \
 <h3 id="results">验收对照表</h3>
 <p>每组配置使用独立的运行编号，表中两列应关联同一批输入与初始参数。精度列填写相对参考值的误差，性能列记录实测值。尚无运行数据时保留“待测”。</p>
 <div class="grid"><table><thead><tr><th scope="col">评审指标</th><th scope="col">现有路径</th><th scope="col">MegaLMHead</th><th scope="col">判断依据</th></tr></thead><tbody>
-<tr><td>运行编号</td><td>待采集</td><td>待采集</td><td>核对版本、输入与配置</td></tr>
+<tr><td>运行编号</td><td><a href="mega_lm_head_baseline_h5120.html#next">20261218-154416-model-2 及对应回放</a></td><td>待采集</td><td>核对版本、输入与配置</td></tr>
 <tr><td>loss、dX、本地 dW</td><td>待测</td><td>待测</td><td>各自对照 FP32，分别报告误差</td></tr>
 <tr><td>参数更新与多步 loss</td><td>待测</td><td>待测</td><td>数值容差与训练稳定性</td></tr>
 <tr><td>前向 / 反向峰值（MiB）</td><td>待测</td><td>待测</td><td>分阶段定位临时存储</td></tr>
-<tr><td>整步峰值（MiB）</td><td>待测</td><td>待测</td><td>最大 allocated、reserved 及峰值 rank</td></tr>
-<tr><td>Host 提交（次、μs）</td><td>待测</td><td>待测</td><td>独立记录 megakernel 和其他提交</td></tr>
+<tr><td>整步峰值（MiB）</td><td>allocated 35473.48，reserved 与峰值 rank 待补充</td><td>待测</td><td>最大 allocated、reserved 及峰值 rank</td></tr>
+<tr><td>Host 提交（次、μs）</td><td>TP1 为 12 次 / 85.53 μs，TP2 两卡分别为 70 次 / 233.11 μs、49 次 / 188.96 μs</td><td>待测</td><td>独立记录 megakernel 和其他提交</td></tr>
 <tr><td>设备 kernel 与空闲</td><td>待测</td><td>待测</td><td>计算及通信 kernel 数、关键路径间隙（μs）</td></tr>
 <tr><td>HCCL（次、MiB、ms）</td><td>待测</td><td>待测</td><td>按操作和阶段拆分，注明未覆盖的等待时间</td></tr>
-<tr><td>算子前向 / 反向（ms）</td><td>待测</td><td>待测</td><td>相同计算与通信边界</td></tr>
-<tr><td>整步中位数 / P95（ms）</td><td>待测</td><td>待测</td><td>按每步最慢 rank 统计</td></tr>
+<tr><td>算子前向 / 反向（ms）</td><td>TP1 为 15.41 / 30.87，TP2 为 11.28 / 17.02</td><td>待测</td><td>相同计算与通信边界</td></tr>
+<tr><td>整步中位数 / P95（ms）</td><td>4240.46 / 待补充</td><td>待测</td><td>按每步最慢 rank 统计</td></tr>
 <tr><td>吞吐量（有效 token/s）</td><td>待测</td><td>待测</td><td>按全局有效 token 计数</td></tr>
 </tbody></table></div>
 <p><strong>结果计算</strong>　耗时与显存降幅为（基线值 − 融合值）/ 基线值，吞吐增幅为（融合值 − 基线值）/ 基线值。基线为零或运行失败时标为不适用，并记录原因。</p>
@@ -300,6 +373,9 @@ bash examples/training_demo/deepseek_v41/run_deepseek_v41_online.sh \
 <tr><td>2026-12-17</td><td>核对仓库模板及共享资源，确认 d4 裁剪维度。完成两套 tokenizer 的离线映射校验，排查 Python 依赖与 A5 算子入口。仅进行只读检查。</td><td>准备独立配套环境，验证 d4 资产生成、填充掩码和设备算子加载。</td></tr>
 
 <tr><td>2026-12-17</td><td>完成 A5 双卡训练（<code>20261217-193328-model-2</code>）及 LMHead 真实输入回放，归档<a href="mega_lm_head_baseline.html">性能基线与 Profiler 结果</a>。</td><td>补测标签覆盖两个词表分片的样本，按相同配置验证融合实现。</td></tr>
+<tr><td>2026-12-18</td><td>确定<a href="#selected">H=5120 基线</a>。训练、同源输入回放和 Profiler 采集完成，原始数据见新报告。</td><td>保持相同输入与 TP 度复测。</td></tr>
+<tr><td>2026-12-18</td><td>完成<a href="#capability">框架核对</a>和<a href="#mapping">任务映射</a>，确认 MegaMoE 的稠密入口为空，明确整批通信与缓冲区复用条件。</td><td>验证底层 GEMM 适用性。</td></tr>
+<tr><td>2026-12-18</td><td>整理<a href="#files">文件清单</a>与<a href="#tasks">任务依赖</a>，区分原生实测、源码证据和开发目标。</td><td>执行任务 A，归档 A5 编译与数值结果。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
