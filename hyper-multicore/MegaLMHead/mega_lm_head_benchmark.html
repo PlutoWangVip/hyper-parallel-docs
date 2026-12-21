@@ -121,13 +121,14 @@ main td{overflow-wrap:anywhere}
 <a class="l4" href="#projection-runtime">2.7　投影接入调度框架</a>
 <a class="l4" href="#ce-forward">2.8　融合 CE 前向</a>
 <a class="l4" href="#tuning-backlog">2.9　性能调优清单</a>
+<a class="l4" href="#ce-backward">2.10　融合 CE 反向</a>
 <a class="l2" href="#acceptance">3. 最终验收项</a>
 <a class="l3" href="#results">验收对照表</a>
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
 <p><strong>当前进度　第二步 · 开发融合算子</strong>　<a href="#projection-runtime">分块投影已接入框架调度</a>，通过 A5 单卡复测。下一步开发 CE 前向。性能对照继续使用<a href="mega_lm_head_baseline_h5120.html">H=5120 基线</a>。</p>
-<div class="meta">内容更新于 2026-12-21 20:52　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<div class="meta">内容更新于 2026-12-21 21:12　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
 <div class="updated"><time datetime="2026-12-18T16:18+08:00">12 月 18 日 16:18</time>　·　流程状态更新</div>
@@ -461,6 +462,28 @@ Vector  按行计算 FP32 交叉熵  ←─────────────�
 </tbody></table></div>
 <div class="hint"><strong>已完成 · 地址数组下标检查（2026-12-21 20:52）</strong>　第三步本地提交 <code>f271e5b</code>，16 个文件，新增 342 行、删除 47 行。设备侧使用 LMHeadInputIndex 统一构造和读取 8 个槽位，INPUT_COUNT 定义数组长度，static_assert 检查固定索引范围。诊断槽保留空指针。张量内部偏移仍由各自的形状和分块逻辑校验。</div>
 <p>重新构建 wheel 并在 A5 物理卡 2 验证。12 项调度单测、2 项 NPU 测试通过，4 条警告。H=5120 样本块长 256 与 511 的 4096 个 loss 逐元素一致，相对 FP64 参考的最大绝对误差为 9.54 × 10⁻⁷。构建和验证退出码均为 0。归档目录为 <code>/data/wrk/ai_runs/lmhead-step3-aeb94bb-ce-slots/</code>。</p>
+<h4 id="ce-backward">2.10　融合 logits 重算与交叉熵反向</h4>
+<div class="updated"><time datetime="2026-12-21T21:12+08:00">2026-12-21 21:12</time>　·　开发顺序第 4 步 · 单卡 dlogits</div>
+<p>调用 <code>mega_lm_head_ce_forward_with_stats</code> 时，在原有 loss 之外返回 FP32 的 [2,T] 统计量。第一行是每个 token 的最大 logit m，第二行是平移后指数和 s。T=4096 时两行共 32 KiB，与 loss 共用一个 48 KiB 的存储区。原有前向接口仍只返回 loss。</p>
+<pre>前向保存    m、s                 上游梯度 g
+              ↓                     ↓
+Cube    重算 Z = Xᵢ × Wᵀ            │
+              ↓                     │
+Vector  p = exp(Z − m) / s          │
+        目标列减 1，再逐行乘 g ←─────┘
+              ↓
+        BF16 dlogits 原位覆盖当前块 Z → 完成事件 → 下一块</pre>
+<p>每次调用 <code>mega_lm_head_ce_backward</code> 都在一次反向 Megakernel 内执行所有块。忽略标签 −100 的整行写零。当前接口专供验证，返回指定块的 FP32 dlogits 和最后一块有效行的 BF16 dlogits。验证所有块需要多次调用，每次额外保存一个检查块。该路径不用于性能验收。</p>
+<p>第 5 步将接入 dX 和 dW 两路 GEMM，缓冲区释放条件需改为两路消费者均已完成。当前接口没有接入训练 autograd，也不执行 TP 通信。</p>
+<p><strong>A5 验证</strong>　Ascend 950 物理卡 0。调度单测 16 项通过，NPU 投影、CE 前向、CE 反向 3 项通过，4 条警告。小规模用例覆盖正、负、零上游梯度，部分和全部忽略、短尾块以及目标列跨越 8192 分段边界。</p>
+<div class="grid"><table><thead><tr><th>H=5120 回放</th><th>检查范围</th><th>FP32 dlogits 最大绝对误差</th><th>相对 L2 误差</th><th>loss 最大绝对误差</th></tr></thead><tbody>
+<tr><td>块长 256</td><td>16 块，共 4096 行</td><td>1.3891 × 10⁻⁶</td><td>5.4668 × 10⁻⁷</td><td>9.5367 × 10⁻⁷</td></tr>
+<tr><td>块长 511</td><td>9 块，末块 8 行，共 4096 行</td><td>1.3891 × 10⁻⁶</td><td>5.4668 × 10⁻⁷</td><td>9.5367 × 10⁻⁷</td></tr>
+</tbody></table></div>
+<p>回放 20261218-154416-model-2 的 lmhead.pt，样本校验通过。按 mean 归约，逐 token 梯度为 8192 ÷ 4096 = 2。用第二步 BF16 单块投影的输出作为 CPU FP64 交叉熵输入，autograd 求导后转 FP32 对照，隔离 CE 误差。使用 atol=4×10⁻⁶、rtol=10⁻⁵。两种块长的前向 loss 逐元素一致，均值 0.837502003。各自末块的 BF16 梯度与对应 FP32 检查块转换后的值完全一致。</p>
+<p>块长 256 时，BF16 复用区理论容量为 63.125 MiB，完整检查块另需 126.25 MiB 的 FP32 空间。第 5 步需在训练路径消除检查块。此处未测峰值显存或速度。</p>
+<details><summary>A5 复现与日志</summary><pre>/data/wrk/ai_runs/lmhead-step4-f271e5b-ce-grad/</pre>
+<p>以 f271e5b 为起点。final.tar、final.sha256 和 sync.log 保存验证源码与同步结果。build.sh、complete-build.log 和 final-build.exit 记录构建。首次解压覆盖旧目录导致动态库清单不匹配，见 mixed.log。使用 unpack.sh 将最终 wheel 单独解压后运行 test.sh，actual.py 执行真实样本回放，结果见 test.log、final-test.exit。最终构建和测试退出码均为 0。</p></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。目标模型、精度容差和性能预算应在采集基线前确定。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -505,6 +528,7 @@ Vector  按行计算 FP32 交叉熵  ←─────────────�
 <tr><td>2026-12-21 15:52</td><td><a href="#ce-forward">第三步 · 融合 CE 前向</a>　单卡投影和交叉熵通过，H=5120 两种块长结果一致。</td><td>实现交叉熵反向，验证上游梯度和忽略位置。</td></tr>
 <tr><td>2026-12-21 20:36</td><td>整理<a href="#tuning-backlog">前三步调优参数、七项优化方向与地址数组检查</a>。</td><td>第 4 步确定反向统计量，第 7 步按瓶颈开展对照实验。</td></tr>
 <tr><td>2026-12-21 20:52</td><td>完成 <a href="#tuning-backlog">输入地址索引整改与 A5 复测</a>，第三步本地提交 f271e5b。</td><td>进入 CE 反向设计。</td></tr>
+<tr><td>2026-12-21 21:12</td><td><a href="#ce-backward">第四步 · 融合 CE 反向</a>　A5 单卡验证通过，两个块长均覆盖全部 4096 行。</td><td>接入 dX 和 dW，检查梯度累加及缓冲区复用。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
