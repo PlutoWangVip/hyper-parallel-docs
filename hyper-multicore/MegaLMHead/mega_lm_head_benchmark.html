@@ -119,13 +119,14 @@ main td{overflow-wrap:anywhere}
 <a class="l4" href="#bringup">2.5　工程骨架与编译接入</a>
 <a class="l4" href="#chunk-projection">2.6　分块输出投影 GEMM</a>
 <a class="l4" href="#projection-runtime">2.7　投影接入调度框架</a>
+<a class="l4" href="#ce-forward">2.8　融合 CE 前向</a>
 <a class="l2" href="#acceptance">3. 最终验收项</a>
 <a class="l3" href="#results">验收对照表</a>
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
 <p><strong>当前进度　第二步 · 开发融合算子</strong>　<a href="#projection-runtime">分块投影已接入框架调度</a>，通过 A5 单卡复测。下一步开发 CE 前向。性能对照继续使用<a href="mega_lm_head_baseline_h5120.html">H=5120 基线</a>。</p>
-<div class="meta">内容更新于 2026-12-21 14:09　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<div class="meta">内容更新于 2026-12-21 15:52　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
 <div class="updated"><time datetime="2026-12-18T16:18+08:00">12 月 18 日 16:18</time>　·　流程状态更新</div>
@@ -416,6 +417,26 @@ python -m pytest -s -q tests/torch/test_mega_lm_head.py --disable-warnings</pre>
 <pre>/data/wrk/ai_runs/lmhead-step2-aclnn-20261221/</pre>
 <p>final.tar 和 final.sha256 保存源码与校验值，sync.log 保存同步结果。build.log 记录首次编译，final-build.sh、final-build.log、final-build.exit 记录最终构建。final-test.sh、final-test.log、final-test.exit 和 level1-* 保存测试与 Trace。最终 wheel 位于 src/dist/。</p></details>
 <p><strong>2026-12-21 15:11 · 第二步本地提交 <code>aeb94bb</code></strong>。分块和单块入口分别为 <code>mega_lm_head_project_chunks</code> 和 <code>mega_lm_head_project_block</code>，设备侧使用 <code>LMHeadProjectionWorker</code>。上文保留验证时的旧名称。将 8 处命名变更还原后，19 个文件的 SHA-256 均与 A5 验证归档一致。更名后通过本地 Python 语法检查，未重新编译或测性能。</p>
+<h4 id="ce-forward">2.8　融合分块输出投影与交叉熵前向</h4>
+<div class="updated"><time datetime="2026-12-21T15:52+08:00">2026-12-21 15:52</time>　·　开发顺序第 3 步 · 单卡前向</div>
+<p><code>mega_lm_head_ce_forward(X, W, labels, chunk_size)</code> 接收连续 BF16 隐藏状态 [..., H]、完整词表权重 [V, H] 和 INT64 标签 [...]。返回同标签形状的 FP32 loss。忽略值 −100 对应 0，其他越界标签返回 NaN。当前 H 和 V 必须是 16 的倍数。</p>
+<pre>HyperMegaLmHead  ·  第 i 块
+Cube    Xᵢ × Wᵀ → 写入 BF16 logits [C, V] → 所有 Cube 完成
+                                                ↓
+Vector  按行计算 FP32 交叉熵  ←───────────────────┘
+        写入 loss 对应位置 → 所有 Vector 完成 → 下一块复用 logits</pre>
+<p>每个 Vector 任务按词表分段扫描一行，先取最大值 m 和目标标签对应的 logit，再累计 exp(logit − m) 的和 s。最终 loss = log(s) + (m − 目标 logit)。尾块没有分到行的 Vector 也参与完成通知，防止其他任务一直等待。</p>
+<p>以 H=5120 样本为例，T=4096、V=129280、C=256 时，BF16 logits 缓冲区按形状计算为 63.125 MiB，完整 logits 为 1010 MiB。这里只计算该张量的容量，未测整步峰值显存、耗时或 Launch。当前每块先投影再计算交叉熵，尚未重叠执行。</p>
+<div class="grid"><table><thead><tr><th>单卡验证</th><th>结果</th></tr></thead><tbody>
+<tr><td>Ascend 950 构建及测试</td><td>构建退出码 0。调度单测 12 项通过，NPU 投影回归和 CE 前向 2 项通过，4 条警告。物理卡 0。</td></tr>
+<tr><td>真实模型输入回放</td><td>复用 20261218-154416-model-2 的 lmhead.pt，样本 SHA-256 核对通过。块长 256 和 511 的 4096 个 loss 逐元素完全一致，均值 0.837502003。</td></tr>
+<tr><td>同一 BF16 投影结果，CPU FP64 CE 转 FP32</td><td>最大绝对误差 9.54 × 10⁻⁷，相对 L2 误差 7.31 × 10⁻⁸。该对照单独检查 CE。</td></tr>
+<tr><td>原生 NPU MatMul + CPU FP32 CE</td><td>最大绝对误差 1.71 × 10⁻⁴，相对 L2 误差 4.24 × 10⁻⁵。保留该差异供后续训练验收核对。</td></tr>
+</tbody></table></div>
+<p>初测发现块长 10 和 32 在 10 个 token 上复用同一配置时，第二次调用错误返回零。统一 Torch、ACLNN 和设备侧的输出顺序后，重复调用及跨流测试通过。真实样本首次与 CPU FP32 CE 对照时超出逐元素容差，补做高精度对照后发现，同一份 logits 上 CPU FP32 与 FP64 CE 本身的最大差异为 1.71 × 10⁻⁴。未放宽逐元素容差，对高精度参考检查 atol=2×10⁻⁵、rtol=10⁻⁵。</p>
+<details><summary>复现与证据</summary><pre>/data/wrk/ai_runs/lmhead-step3-aeb94bb-ce/</pre>
+<p>基于 aeb94bb。final.tar、final.sha256 和 sync-final.log 记录源码与同步结果。build.sh、complete-build.log 和 final-build.exit 记录构建。构建后把 src/tests 复制到 installed/tests，包含公共测试模块。test.sh、actual.py、test.log 和 final-test.exit 记录单卡验证。first/ 保留修正输出顺序前的构建与失败记录。</p></details>
+<p>本步只验证单卡前向。后续需接入 CE 反向、输入与权重梯度、词表并行和训练验收。</p>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。目标模型、精度容差和性能预算应在采集基线前确定。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -457,6 +478,7 @@ python -m pytest -s -q tests/torch/test_mega_lm_head.py --disable-warnings</pre>
 <tr><td>2026-12-21 09:45</td><td>完成<a href="#bringup">工程骨架、Torch 适配库构建及 A5 单块投影验证</a>，单卡测试通过。</td><td>开发分块输出投影并核对边界。</td></tr>
 <tr><td>2026-12-21 10:21</td><td>本地提交工程骨架与进度记录（0ac4a94、6832d89）。完成<a href="#chunk-projection">A5 分块投影</a>和 H=5120 样本验证，已同步固定源码目录并归档。</td><td>接入逐块 CE 行统计。</td></tr>
 <tr><td>2026-12-21 14:09</td><td>完成<a href="#projection-runtime">分块投影架构调整</a>，同步 A5 源码，复测 wheel 和真实样本。投影与事件清零各提交一次。</td><td>接入 CE 行统计并跟踪事件开销。</td></tr>
+<tr><td>2026-12-21 15:52</td><td><a href="#ce-forward">第三步 · 融合 CE 前向</a>　单卡投影和交叉熵通过，H=5120 两种块长结果一致。</td><td>实现交叉熵反向，验证上游梯度和忽略位置。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
