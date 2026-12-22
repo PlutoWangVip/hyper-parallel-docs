@@ -125,13 +125,14 @@ main td{overflow-wrap:anywhere}
 <a class="l4" href="#ce-backward">2.10　融合 CE 反向</a>
 <a class="l4" href="#projection-grad">2.11　单卡梯度与累加</a>
 <a class="l4" href="#precision-replay">2.12　零误差与显存代价</a>
+<a class="l4" href="#projection-parity">2.13　分块投影精度</a>
 <a class="l2" href="#acceptance">3. 最终验收项</a>
 <a class="l3" href="#results">验收对照表</a>
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
-<p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#precision-replay">两条实验路径</a>已在 H=5120 样本上逐位一致，当前融合实现仍有误差。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
-<div class="meta">内容更新于 2026-12-22 14:33　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，下一项为第 6.5 步 CE 前向。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
+<div class="meta">内容更新于 2026-12-22 16:12　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
 <div class="updated">2026-12-22 14:33　·　整体流程与开发计划</div>
@@ -553,6 +554,23 @@ Cube    dXᵢ = dZᵢ W                 按行写回 BF16
 precision_replay.sh · precision_replay.py · precision_replay.log
 recheck511.log · recheck1024.log · recheck2048.log</pre>
 <p>四次回放退出码均为 0，使用通过 SHA256 校验的 20261218-154416-model-2 样本。脚本对应 tests/torch/benchmark_mega_lm_head_precision.py。align1、align4、align6 记录分段检查。align5 计时后查询私有接口失败，附加梯度检查由 align6 完成。当前验证仅含 TP1 的有效标签样本，未验证优化器更新、多步训练或 TP2。</p></details>
+<h4 id="projection-parity">2.13　分块投影精度优化</h4>
+<div class="updated">2026-12-22 16:12　·　开发第 6.4 步 · Ascend 950 单卡</div>
+<p><strong>H=5120 样本的投影差异从 239 个降至 0 个。</strong>在物理卡 1 上，将 4096 × 129280 个 BF16 logits 与完整原生矩阵乘的整数视图逐位比较。块长 256、511、512、1024、2048、4096 均通过。当前单卡验证不包含 TP2 通信。</p>
+<p>移动输入或权重后，差异仍落在最后 1024 行和前 1024 列。用抵消输入定位累加分界，再核对依赖源码 MatMulV3 的 CheckStreamKDPSKTilingDav3510 和 BlockSchedulerStreamK。完整投影按 256 × 256 切为 8080 个计算块，32 个 Cube 处理后剩 16 块。原生路径对这些块沿 K 分两段，原融合实现对整个 K 连续累加。</p>
+<pre>按完整投影确定尾块范围 → 与当前 token 块求交
+    Cube 分别计算 K 的两半 → 两份 FP32 部分和
+    负责该行的 Vector 相加 → 转为 BF16 → 继续前向 CE 或反向重算</pre>
+<p>尾块由形状和核数推导。当前只匹配双分段、完整窗口且满足对齐要求的情形，其他形状保留原逻辑。复用原有提交，未采集 Launch Trace。当前仍重复计算了尾块，后续调优需评估跳过这部分普通 GEMM 的收益。</p>
+<div class="grid"><table><thead><tr><th>块长 512 · 物理卡 5</th><th>第 5 步</th><th>第 6.4 步</th></tr></thead><tbody>
+<tr><td>仅投影 P50（ms）</td><td>12.974 / 12.993</td><td>13.513 / 13.544</td></tr>
+<tr><td>仅投影峰值增量（MiB）</td><td>1026.01</td><td>1034.01</td></tr>
+<tr><td>前反向 P50（ms）</td><td>60.489 / 60.557</td><td>61.199 / 61.085</td></tr>
+<tr><td>前反向峰值增量（MiB）</td><td>3827.57</td><td>3827.57</td></tr>
+</tbody></table></div>
+<p>按旧、新、新、旧顺序交替运行，每轮预热 3 次、计时 20 次。两轮 P50 均值显示前反向耗时增加约 1.0%。仅投影检查会保留全部输出，分配 8 MiB 部分和；训练按块复用，块长 512 时部分和为 4 MiB。</p>
+<p>独立训练回放中，逐 token loss 仍有 2959 项不同，标量仍差 1 ULP，dX、dW 分别有 179314、219445 项不同。第 6.5 步继续对齐 CE 前向的指数求和、对数及归约顺序。</p>
+<details><summary>复现实验</summary><pre>/data/wrk/ai_runs/lmhead-64-5c54da8/</pre><p>基于 5c54da8 构建。build.log、projection_check.log、test.log、paired.log 对应退出码均为 0。20 项调度单测和 4 项单卡回归通过，4 条警告。新增抵消用例覆盖投影、行最大值及反向尾块检查。共享 Blaze 适配层已编译，尚未单独运行 MegaMoE 回归。同步文件及校验见 source64.tar、sync.sha256、sync.log。</p></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -603,6 +621,7 @@ recheck511.log · recheck1024.log · recheck2048.log</pre>
 <tr><td>2026-12-22 09:34</td><td><a href="#projection-grad">第 5 步 · 单卡梯度和性能摸底</a>，显存下降，耗时增加。</td><td>审查第五步代码并核对提交后再进入词表并行。</td></tr>
 <tr><td>2026-12-22 12:00</td><td><a href="#precision-replay">精度对照实验</a>，两条候选路径在 H=5120 样本上逐位一致。</td><td>核对融合路径的归约顺序和完整中间量驻留成本。</td></tr>
 <tr><td>2026-12-22 14:33</td><td>更新<a href="#dev-plan">11 步开发计划</a>，第 6 步新增精度优化。</td><td>先验证融合路径的零误差和性能代价，再进入第 7 步词表并行。</td></tr>
+<tr><td>2026-12-22 16:12</td><td><a href="#projection-parity">第 6.4 步</a>，六种块长投影均逐位一致。</td><td>继续对齐 CE 前向。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
