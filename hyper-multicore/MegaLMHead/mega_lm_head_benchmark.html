@@ -130,13 +130,28 @@ main td{overflow-wrap:anywhere}
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
-<p><strong>当前进度　第二步 · 开发融合算子</strong>　<a href="#projection-runtime">分块投影已接入框架调度</a>，通过 A5 单卡复测。下一步开发 CE 前向。性能对照继续使用<a href="mega_lm_head_baseline_h5120.html">H=5120 基线</a>。</p>
-<div class="meta">内容更新于 2026-12-22 12:00　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#precision-replay">两条实验路径</a>已在 H=5120 样本上逐位一致，当前融合实现仍有误差。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
+<div class="meta">内容更新于 2026-12-22 14:33　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
-<div class="updated"><time datetime="2026-12-18T16:18+08:00">12 月 18 日 16:18</time>　·　流程状态更新</div>
-<ol class="road" aria-label="从基线采集到最终验收的开发顺序"><li><div class="phase"><b>01</b>测性能基线</div><div class="nodes"><span>确认模型与配置</span><span>搭建 Benchmark</span><span>运行现有路径</span><span>归档基线数据</span></div></li><li aria-current="step"><div class="phase"><b>02</b>开发融合算子</div><div class="nodes"><span>实现分块投影与 CE</span><span>接入反向与通信</span><span>接入目标模型</span></div></li><li><div class="phase"><b>03</b>验证训练结果</div><div class="nodes"><span>复用基线输入</span><span>对照 loss、梯度和更新</span><span class="loop">↩ 超差则回到算子实现</span></div></li><li><div class="phase"><b>04</b>性能调优</div><div class="nodes"><span>定位耗时和峰值</span><span>调整块长与任务编排</span><span class="loop">↻ 复测精度和性能</span></div></li><li><div class="phase"><b>05</b>模型验收</div><div class="nodes"><span>在真实模型上成对复测</span><span>核对验收项</span><span>形成评审报告</span></div></li></ol>
-<div class="hint"><strong>当前要解决的问题</strong>　验证 A5 上的 BF16 稠密投影、两路梯度与 FP32 累加，再确认分块调度能否控制临时存储和 Host 提交。</div>
+<div class="updated">2026-12-22 14:33　·　整体流程与开发计划</div>
+<ol class="road" aria-label="从基线采集到最终验收的开发顺序"><li><div class="phase"><b>01</b>测性能基线</div><div class="nodes"><span>确认模型与配置</span><span>搭建 Benchmark</span><span>运行现有路径</span><span>归档基线数据</span></div></li><li aria-current="step"><div class="phase"><b>02</b>开发融合算子</div><div class="nodes"><span>实现分块投影与 CE</span><span>接入反向与梯度累加</span><span>优化单卡精度</span></div></li><li><div class="phase"><b>03</b>验证词表并行</div><div class="nodes"><span>接入 TP2 通信</span><span>验证各卡 loss 和梯度</span><span class="loop">↩ 超差则回到算子实现</span></div></li><li><div class="phase"><b>04</b>性能调优</div><div class="nodes"><span>定位耗时和峰值</span><span>优化调度并跑正式 Benchmark</span><span class="loop">↻ 复测精度和性能</span></div></li><li><div class="phase"><b>05</b>模型验收</div><div class="nodes"><span>接入模型并复测训练和参数更新</span><span>核对验收项</span><span>形成评审报告</span></div></li></ol>
+<h3 id="dev-plan">11 步开发计划</h3>
+<p>基线采集是开发前的准备工作。下表从工程接入开始编号，新增第 6 步精度优化，原第 6–10 步顺延为第 7–11 步。历史日志保留当时的编号。</p>
+<div class="grid"><table><thead><tr><th>步骤</th><th>开发任务</th><th>状态</th><th>提交或验证目标</th></tr></thead><tbody>
+<tr><td>1</td><td><a href="#bringup">工程骨架与编译接入</a></td><td>已完成</td><td>本地提交 <code>0ac4a94</code></td></tr>
+<tr><td>2</td><td><a href="#projection-runtime">分块输出投影</a></td><td>已完成</td><td>本地提交 <code>aeb94bb</code></td></tr>
+<tr><td>3</td><td><a href="#ce-forward">融合 CE 前向</a></td><td>已完成</td><td>本地提交 <code>f271e5b</code></td></tr>
+<tr><td>4</td><td><a href="#ce-backward">融合 CE 反向</a></td><td>已完成</td><td>本地提交 <code>835728d</code></td></tr>
+<tr><td>5</td><td><a href="#projection-grad">计算 dX、累加 dW</a></td><td>已完成</td><td>本地提交 <code>5c54da8</code></td></tr>
+<tr aria-current="step"><td>6</td><td><a href="#precision-replay">精度优化</a></td><td><strong>进行中</strong></td><td>对齐投影、CE 及梯度累加顺序，验证融合路径零误差与资源成本。</td></tr>
+<tr><td>7</td><td><a href="#mapping">词表并行</a></td><td>待开始</td><td>验证 TP2 的 CE 归约、dX 通信及各卡 dW 分片。</td></tr>
+<tr><td>8</td><td><a href="#tuning-backlog">性能调优</a></td><td>待开始</td><td>用 Trace 优化分块、同步和缓冲区复用，逐项回归精度。</td></tr>
+<tr><td>9</td><td><a href="#results">正式 Benchmark</a></td><td>待开始</td><td>按 H=5120 基线对比 TP1、TP2 耗时、峰值显存和 Kernel Launch。</td></tr>
+<tr><td>10</td><td><a href="#files">HyperParallel 接入</a></td><td>待开始</td><td>接入 DeepSeek V4.1，核对首步更新和多步训练结果。</td></tr>
+<tr><td>11</td><td><a href="#acceptance">最终验收</a></td><td>待开始</td><td>复测正确性与性能，完成临时接口清理和评审报告。</td></tr>
+</tbody></table></div>
+<div class="hint"><strong>第 6 步完成条件</strong>　在相同输入和归约方式下，用正式融合路径逐位核对 H=5120 样本的逐 token loss、标量 loss、dX 和 dW，四项差异数均须为零。同步报告耗时、峰值显存、跨阶段驻留量和 Kernel Launch。优先验证无额外成本的改法。有明显代价时，单独评估可选精度模式。若无法兼顾，需说明原因并评审后再进入词表并行。</div>
 <h2 id="records">2. 分步开发记录</h2>
 <h3 id="baseline">第一步　测性能基线</h3>
 <p>以下保留起初的配置讨论和试跑计划。当前对照以本节末尾的<a href="#selected">H=5120 双卡实测</a>为准。</p>
@@ -353,21 +368,23 @@ bash examples/training_demo/deepseek_v41/run_deepseek_v41_online.sh \
 <tr><td>A · 可立即开始</td><td>打通 A5 编译、注册与最小 worker。用 X、W、dZ 验证投影 NT、dX 的 NN、dW 的 TN。</td><td>三路输出与参考逐项对齐。用两个不同 token 块验证累加而非覆盖。保存实际编译命令、架构、退出码及误差。</td></tr>
 <tr><td>B · 依赖 A</td><td>构造前向任务图，完成行统计和 TP1 的逐 token CE。</td><td>单块、多块、非整除尾块、极值、忽略行均与 FP32 参考比较。检查统计结束后才覆盖 logits。</td></tr>
 <tr><td>C · 依赖 B</td><td>实现反向重算、dZ、两路梯度和缓冲区复用。</td><td>用非均匀上游梯度检查 dX、dW。覆盖冻结权重、仅求 dW、全部忽略及重复运行。检查无越界与事件等待停滞。</td></tr>
-<tr><td>D · 依赖 B、C</td><td>接入 TP2 的两次前向归约和一次 dX 归约。</td><td>以完整词表为参考，分别检查两个 rank 的 loss、dX 和 dW 分片。覆盖标签 64639 / 64640、单侧命中和跨片命中。</td></tr>
+<tr><td>单卡精度 · 依赖 C</td><td>固定 logits 和 dlogits 分段定位误差，再回到真实投影，覆盖整块、尾块及非均匀上游梯度。</td><td>逐位对照正式组件与原生路径，记录代价。仅诊断脚本通过时保留进行中状态。</td></tr>
+<tr><td>D · 依赖单卡精度验证</td><td>接入 TP2 的两次前向归约和一次 dX 归约。</td><td>以完整词表为参考，分别检查两个 rank 的 loss、dX 和 dW 分片。覆盖标签 64639 / 64640、单侧命中和跨片命中。</td></tr>
 <tr><td>E · 依赖 D</td><td>在同一设备配置下分别回放原生与融合算子，改变块长。</td><td>先比较误差，再采集 P50、P95、峰值增量和 Trace。按 rank 核对 Host 提交次数、通信次数及等待，检查重算代价。</td></tr>
 <tr><td>F · 依赖 E 的正确性结果</td><td>接入 DeepSeek V4.1，固定初始参数、数据顺序和并行配置，重复 8 步训练。</td><td>核对首步参数更新、多步 loss、梯度及有效 token 数。记录第 3–7 步的耗时与峰值。TP2 模型集成需另建同配置对照。</td></tr>
 </tbody></table></div>
-<div class="hint"><strong>下一项工作　A5 稠密 GEMM 验证</strong>　若现有底层实现无法直接表达稠密偏移或有序累加，就在 MegaLMHead worker 中补齐。先证明计算和写回正确，再开展整条流水线调优。</div>
+<div class="hint">当前正在执行<a href="#dev-plan">第 6 步</a>。实验数据和限制见<a href="#precision-replay">零误差验证与显存代价</a>。</div>
 <h4 id="api-cleanup">2.4.1　临时接口清理计划</h4>
-<div class="updated"><time datetime="2026-12-21T21:24+08:00">2026-12-21 21:24</time>　·　开发顺序第 5–10 步 · 待实施</div>
+<div class="updated">2026-12-22 14:33　·　开发第 5–11 步</div>
 <p>计划只向模型公开 <code>MegaLMHead</code> 组件。模型调用 <code>head(X, labels)</code> 获取逐 token loss，反向由 autograd 触发。第三、四步的统计量和梯度检查结果仅供组件内部或测试使用。</p>
 <div class="grid"><table><thead><tr><th scope="col">步骤</th><th scope="col">接口调整</th><th scope="col">完成条件</th></tr></thead><tbody>
 <tr><td>5 · dX、dW</td><td>合并 <code>mega_lm_head_ce_forward</code> 与 <code>mega_lm_head_ce_forward_with_stats</code> 的调用路径。将 <code>mega_lm_head_ce_backward</code> 的分块检查能力移到测试路径。</td><td>单卡训练只返回 loss，由 autograd 传递 dX、dW。训练时不分配 FP32 dlogits 检查块。</td></tr>
-<tr><td>6 · 词表并行</td><td>TP1 与 TP2 共用同一组件和调用方式，通信组在初始化时配置。</td><td>模型无需分支调用单卡或多卡函数，两个 rank 的 loss 和梯度均通过对照。</td></tr>
-<tr><td>7 · 性能调优</td><td>对照<a href="#tuning-backlog">调优清单</a>整理配置。将核数、事件、Tiling 和调度计划留在组件内部。</td><td>明确公开参数及默认行为，常规调用无需指定诊断块号或传递统计量。</td></tr>
-<tr><td>8 · Benchmark</td><td>使用正式组件跑前向与反向，保留独立诊断脚本。</td><td>确认实测路径不采集分块梯度，不包含为逐块验证而重复的反向调用。</td></tr>
-<tr><td>9 · HyperParallel 接入</td><td>模型通过 <code>MegaLMHead</code> 绑定已有权重，移除对阶段性验证函数的依赖。</td><td>检查原 Parameter 身份、训练调用路径及优化器更新。</td></tr>
-<tr><td>10 · 最终验收</td><td>将 <code>mega_lm_head_project_block</code>、<code>mega_lm_head_project_chunks</code> 限于内部回归测试。清理五个临时函数的子包导出、失效调用和冗余实现。</td><td>核对顶层导出、示例、文档和下游导入。保留精度回归覆盖，清理后复跑模型和 Benchmark。</td></tr>
+<tr><td>6 · 精度优化</td><td>将分段对照与诊断输出保留在测试脚本中。</td><td>通过正式组件复测精度，模型无需调用诊断接口。</td></tr>
+<tr><td>7 · 词表并行</td><td>TP1 与 TP2 共用同一组件和调用方式，通信组在初始化时配置。</td><td>模型无需分支调用单卡或多卡函数，两个 rank 的 loss 和梯度均通过对照。</td></tr>
+<tr><td>8 · 性能调优</td><td>对照<a href="#tuning-backlog">调优清单</a>整理配置。将核数、事件、Tiling 和调度计划留在组件内部。</td><td>明确公开参数及默认行为，常规调用无需指定诊断块号或传递统计量。</td></tr>
+<tr><td>9 · Benchmark</td><td>使用正式组件跑前向与反向，保留独立诊断脚本。</td><td>确认实测路径不采集分块梯度，不包含为逐块验证而重复的反向调用。</td></tr>
+<tr><td>10 · HyperParallel 接入</td><td>模型通过 <code>MegaLMHead</code> 绑定已有权重，移除对阶段性验证函数的依赖。</td><td>检查原 Parameter 身份、训练调用路径及优化器更新。</td></tr>
+<tr><td>11 · 最终验收</td><td>将 <code>mega_lm_head_project_block</code>、<code>mega_lm_head_project_chunks</code> 限于内部回归测试。清理五个临时函数的子包导出、失效调用和冗余实现。</td><td>核对顶层导出、示例、文档和下游导入。保留精度回归覆盖，清理后复跑模型和 Benchmark。</td></tr>
 </tbody></table></div>
 <h4 id="bringup">2.5　工程骨架与编译接入</h4>
 <div class="updated"><time datetime="2026-12-21T09:45+08:00">2026-12-21 09:45</time>　·　开发顺序第 1 步</div>
@@ -453,7 +470,7 @@ Vector  按行计算 FP32 交叉熵  ←─────────────�
 <details><summary>复现与证据</summary><pre>/data/wrk/ai_runs/lmhead-step3-aeb94bb-ce/</pre>
 <p>基于 aeb94bb。final.tar、final.sha256 和 sync-final.log 记录源码与同步结果。build.sh、complete-build.log 和 final-build.exit 记录构建。构建后把 src/tests 复制到 installed/tests，包含公共测试模块。test.sh、actual.py、test.log 和 final-test.exit 记录单卡验证。first/ 保留修正输出顺序前的构建与失败记录。</p></details>
 <p>本步只验证单卡前向。后续需接入 CE 反向、输入与权重梯度、词表并行和训练验收。</p>
-<h4 id="tuning-backlog">2.9　前三步遗留问题与第 7 步性能调优清单</h4>
+<h4 id="tuning-backlog">2.9　前三步遗留问题与第 8 步性能调优清单</h4>
 <div class="updated"><time datetime="2026-12-21T20:36+08:00">2026-12-21 20:36</time>　·　待评估，尚未确定最优配置</div>
 <p>先用 H=5120 的同一份真实样本固定输入、权重、标签和精度，每次只改变一个因素。先检查逐 token loss、忽略位置和尾块，反向接入后再检查梯度。分别记录首次调用与预热后多次执行的耗时、峰值显存和 Host Launch。后续在本节追加实验编号、结论和选用值。</p>
 <div class="grid"><table><thead><tr><th scope="col">调优参数与源码位置</th><th scope="col">当前取值及来源</th><th scope="col">拟验证的问题</th></tr></thead><tbody>
@@ -472,7 +489,7 @@ Vector  按行计算 FP32 交叉熵  ←─────────────�
 <tr><td>④ 事件计数器初始化</td><td>第二步观察到独立 ZerosLike。重新采集融合前向 Trace，确认清零开销后评估合并初始化或复用。重复调用及多 Stream 之间必须隔离计数器。</td></tr>
 <tr><td>⑤ 任务描述符规模</td><td>N 个 token 块、P 个 Cube 对应 3NP 个任务、2N 个逻辑事件。量化序列化、传输和设备读取开销，再评估压缩描述符或复用任务模板。分别统计任务数和 Host Launch。</td></tr>
 <tr><td>⑥ 纯投影验证路径的占位张量</td><td>ceRows=0 时仍分配占位 labels 和 loss。评估保留回归入口的成本，单独测量纯投影路径，避免计入融合 CE 收益。</td></tr>
-<tr><td>⑦ 反向所需的行统计量</td><td>第 4 步先确定保存哪些统计量以及重算接口。第 7 步比较保存行最大值及指数和、保存 logsumexp 和反向重算的显存、耗时与梯度误差。</td></tr>
+<tr><td>⑦ 反向所需的行统计量</td><td>第 4 步先确定保存哪些统计量以及重算接口。第 8 步比较保存行最大值及指数和、保存 logsumexp 和反向重算的显存、耗时与梯度误差。</td></tr>
 </tbody></table></div>
 <div class="hint"><strong>已完成 · 地址数组下标检查（2026-12-21 20:52）</strong>　第三步本地提交 <code>f271e5b</code>，16 个文件，新增 342 行、删除 47 行。设备侧使用 LMHeadInputIndex 统一构造和读取 8 个槽位，INPUT_COUNT 定义数组长度，static_assert 检查固定索引范围。诊断槽保留空指针。张量内部偏移仍由各自的形状和分块逻辑校验。</div>
 <p>重新构建 wheel 并在 A5 物理卡 2 验证。12 项调度单测、2 项 NPU 测试通过，4 条警告。H=5120 样本块长 256 与 511 的 4096 个 loss 逐元素一致，相对 FP64 参考的最大绝对误差为 9.54 × 10⁻⁷。构建和验证退出码均为 0。归档目录为 <code>/data/wrk/ai_runs/lmhead-step3-aeb94bb-ce-slots/</code>。</p>
@@ -515,10 +532,10 @@ Cube    dXᵢ = dZᵢ W                 按行写回 BF16
 <tr><td>块长 256</td><td>0.837502003</td><td>3.16 × 10⁻⁵</td><td>6.98 × 10⁻⁵</td><td>75.73 ms</td><td>3828.57 MiB</td></tr>
 <tr><td>块长 511</td><td>0.837502003</td><td>3.16 × 10⁻⁵</td><td>4.12 × 10⁻⁵</td><td>64.32 ms</td><td>3828.57 MiB</td></tr>
 </tbody></table></div>
-<p>两种块长 dX 最大绝对误差均为 0.00048828125，dW 分别为 2 和 1。本次按梯度相对 L2 小于 0.01 检查。每条路径预热 3 次、同步计时 10 次，从清空梯度后的已分配显存计算峰值增量。两种块长均节省约 37%，耗时分别增加 64.5% 和 39.7%。第 7 步需用 Trace 定位重算、同步、dW 累加及转换的开销。此处未覆盖 TP、优化器更新或整模型训练。</p>
+<p>两种块长 dX 最大绝对误差均为 0.00048828125，dW 分别为 2 和 1。本次按梯度相对 L2 小于 0.01 检查。每条路径预热 3 次、同步计时 10 次，从清空梯度后的已分配显存计算峰值增量。两种块长均节省约 37%，耗时分别增加 64.5% 和 39.7%。第 8 步需用 Trace 定位重算、同步、dW 累加及转换的开销。此处未覆盖 TP、优化器更新或整模型训练。</p>
 <details><summary>复现实验</summary><pre>/data/wrk/ai_runs/lmhead-step5-f271e5b/</pre><p>complete.tar、complete.sha256、sync.log 保存本步源码差异及同步结果。build.sh、complete.log、test.sh、actual.py、test.log 记录最终构建和测试，final-build.exit、final-test.exit 均为 0。首次底层归档缺少测试文件，完整归档已重新构建。</p></details>
 <h4 id="precision-replay">2.12　零误差验证与显存代价</h4>
-<div class="updated">2026-12-22 12:00　·　第 5 步提交 5c54da8 后的单卡实验</div>
+<div class="updated">2026-12-22 12:00　·　开发第 6 步 · 第 5 步提交 5c54da8 后的单卡实验</div>
 <p>同一份 H=5120 实际样本，4096 个 token，词表 129280，无忽略标签，反向缩放 8192。逐项比较 FP32 loss 和 BF16 梯度的整数视图。原生标量为 <code>0.837502062320709228515625</code>，第五步为 <code>0.837502002716064453125000</code>，相差 1 ULP。原生 CE 的 mean 与逐 token CE 后调用 mean 的归约路径不同。只改变融合结果的归约仍有误差。</p>
 <pre>原生 BF16 投影 → 分块 FP32 LogSoftmax → 提取目标列 → 全部 token 一次 NLL 归约
                   ↓ 缓存 log 概率或反向重算
@@ -537,7 +554,7 @@ precision_replay.sh · precision_replay.py · precision_replay.log
 recheck511.log · recheck1024.log · recheck2048.log</pre>
 <p>四次回放退出码均为 0，使用通过 SHA256 校验的 20261218-154416-model-2 样本。脚本对应 tests/torch/benchmark_mega_lm_head_precision.py。align1、align4、align6 记录分段检查。align5 计时后查询私有接口失败，附加梯度检查由 align6 完成。当前验证仅含 TP1 的有效标签样本，未验证优化器更新、多步训练或 TP2。</p></details>
 <h2 id="acceptance">3. 最终验收项</h2>
-<p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。目标模型、精度容差和性能预算应在采集基线前确定。</p>
+<p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
 <tr><td>公开接口</td><td>是否仅向模型公开 MegaLMHead？<a href="#api-cleanup">临时接口</a>是否已退出训练与 Benchmark 路径，相关测试是否保留？</td></tr>
 <tr><td>训练结果</td><td>loss、dX、各卡 dW 和参数更新是否满足精度标准？连续训练是否稳定？</td></tr>
@@ -585,6 +602,7 @@ recheck511.log · recheck1024.log · recheck2048.log</pre>
 <tr><td>2026-12-21 21:24</td><td>补充<a href="#api-cleanup">第 5–10 步临时接口清理计划</a>和公开接口验收项。</td><td>第 5 步分离训练与 dlogits 检查路径。</td></tr>
 <tr><td>2026-12-22 09:34</td><td><a href="#projection-grad">第 5 步 · 单卡梯度和性能摸底</a>，显存下降，耗时增加。</td><td>审查第五步代码并核对提交后再进入词表并行。</td></tr>
 <tr><td>2026-12-22 12:00</td><td><a href="#precision-replay">精度对照实验</a>，两条候选路径在 H=5120 样本上逐位一致。</td><td>核对融合路径的归约顺序和完整中间量驻留成本。</td></tr>
+<tr><td>2026-12-22 14:33</td><td>更新<a href="#dev-plan">11 步开发计划</a>，第 6 步新增精度优化。</td><td>先验证融合路径的零误差和性能代价，再进入第 7 步词表并行。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
