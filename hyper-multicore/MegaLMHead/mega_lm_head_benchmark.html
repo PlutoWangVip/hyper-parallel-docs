@@ -124,13 +124,14 @@ main td{overflow-wrap:anywhere}
 <a class="l4" href="#tuning-backlog">2.9　性能调优清单</a>
 <a class="l4" href="#ce-backward">2.10　融合 CE 反向</a>
 <a class="l4" href="#projection-grad">2.11　单卡梯度与累加</a>
+<a class="l4" href="#precision-replay">2.12　零误差与显存代价</a>
 <a class="l2" href="#acceptance">3. 最终验收项</a>
 <a class="l3" href="#results">验收对照表</a>
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
 <p><strong>当前进度　第二步 · 开发融合算子</strong>　<a href="#projection-runtime">分块投影已接入框架调度</a>，通过 A5 单卡复测。下一步开发 CE 前向。性能对照继续使用<a href="mega_lm_head_baseline_h5120.html">H=5120 基线</a>。</p>
-<div class="meta">内容更新于 2026-12-22 09:34　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<div class="meta">内容更新于 2026-12-22 12:00　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
 <div class="updated"><time datetime="2026-12-18T16:18+08:00">12 月 18 日 16:18</time>　·　流程状态更新</div>
@@ -516,6 +517,25 @@ Cube    dXᵢ = dZᵢ W                 按行写回 BF16
 </tbody></table></div>
 <p>两种块长 dX 最大绝对误差均为 0.00048828125，dW 分别为 2 和 1。本次按梯度相对 L2 小于 0.01 检查。每条路径预热 3 次、同步计时 10 次，从清空梯度后的已分配显存计算峰值增量。两种块长均节省约 37%，耗时分别增加 64.5% 和 39.7%。第 7 步需用 Trace 定位重算、同步、dW 累加及转换的开销。此处未覆盖 TP、优化器更新或整模型训练。</p>
 <details><summary>复现实验</summary><pre>/data/wrk/ai_runs/lmhead-step5-f271e5b/</pre><p>complete.tar、complete.sha256、sync.log 保存本步源码差异及同步结果。build.sh、complete.log、test.sh、actual.py、test.log 记录最终构建和测试，final-build.exit、final-test.exit 均为 0。首次底层归档缺少测试文件，完整归档已重新构建。</p></details>
+<h4 id="precision-replay">2.12　零误差验证与显存代价</h4>
+<div class="updated">2026-12-22 12:00　·　第 5 步提交 5c54da8 后的单卡实验</div>
+<p>同一份 H=5120 实际样本，4096 个 token，词表 129280，无忽略标签，反向缩放 8192。逐项比较 FP32 loss 和 BF16 梯度的整数视图。原生标量为 <code>0.837502062320709228515625</code>，第五步为 <code>0.837502002716064453125000</code>，相差 1 ULP。原生 CE 的 mean 与逐 token CE 后调用 mean 的归约路径不同。只改变融合结果的归约仍有误差。</p>
+<pre>原生 BF16 投影 → 分块 FP32 LogSoftmax → 提取目标列 → 全部 token 一次 NLL 归约
+                  ↓ 缓存 log 概率或反向重算
+分块恢复概率并写回目标列梯度 → 拼成完整 BF16 dlogits → 原生 dX、dW 矩阵乘</pre>
+<p>固定 logits 后，块长 512 的逐 token loss、BF16 dlogits 在均匀和非均匀上游梯度下均逐位一致。原生投影改为 256 行一块时有 239 个元素不同，集中在最后 1024 行、前 1024 列。固定 dlogits 后，按 token 分块计算 dX、按词表切分 dW 均可匹配原生。后者保留了完整 token 归约维度。以上结果仅覆盖实测形状。</p>
+<div class="grid"><table><thead><tr><th>路径 · 块长 512</th><th>差异数（逐 token / 标量 / dX / dW）</th><th>前反向 P50</th><th>峰值增量</th></tr></thead><tbody>
+<tr><td>原生，前后两轮</td><td>0 / 0 / 0 / 0</td><td>44.297、44.301 ms</td><td>6076.00 MiB</td></tr>
+<tr><td>第五步融合</td><td>2959 / 1 / 179333 / 219749</td><td>60.946 ms</td><td>3827.57 MiB</td></tr>
+<tr><td>缓存分块 FP32 log 概率</td><td>0 / 0 / 0 / 0</td><td>44.425 ms</td><td>3298.52 MiB</td></tr>
+<tr><td>保存 BF16 logits，反向重算 log 概率</td><td>0 / 0 / 0 / 0</td><td>47.141 ms</td><td>2541.02 MiB</td></tr>
+</tbody></table></div>
+<p>物理卡 5，预热 3 次，计时 10 次，每轮同步。缓存方案峰值下降 45.7%，耗时增加约 0.3%，重算方案峰值下降 58.2%，耗时增加约 6.4%。两者均使用原生完整投影和完整 dlogits，并增加按块提交的操作。缓存方案跨前反向保存约 2020 MiB，重算方案保存约 1010 MiB。峰值增量和跨阶段驻留量需分开评估。</p>
+<p>块长 511、1024、2048 复测，两种候选路径的四项差异数均为零。块长 1024 时缓存方案 44.228 ms，原生两轮 44.278 和 44.218 ms，无法说明有稳定加速。第五步融合实现仍需解决投影分块、CE 计算顺序和 dW 累加问题。暂不切换默认实现。</p>
+<details><summary>复现实验与适用范围</summary><pre>/data/wrk/ai_runs/lmhead-step5-f271e5b/
+precision_replay.sh · precision_replay.py · precision_replay.log
+recheck511.log · recheck1024.log · recheck2048.log</pre>
+<p>四次回放退出码均为 0，使用通过 SHA256 校验的 20261218-154416-model-2 样本。脚本对应 tests/torch/benchmark_mega_lm_head_precision.py。align1、align4、align6 记录分段检查。align5 计时后查询私有接口失败，附加梯度检查由 align6 完成。当前验证仅含 TP1 的有效标签样本，未验证优化器更新、多步训练或 TP2。</p></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。目标模型、精度容差和性能预算应在采集基线前确定。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -564,6 +584,7 @@ Cube    dXᵢ = dZᵢ W                 按行写回 BF16
 <tr><td>2026-12-21 21:12</td><td><a href="#ce-backward">第四步 · 融合 CE 反向</a>　A5 单卡验证通过，两个块长均覆盖全部 4096 行。</td><td>接入 dX 和 dW，检查梯度累加及缓冲区复用。</td></tr>
 <tr><td>2026-12-21 21:24</td><td>补充<a href="#api-cleanup">第 5–10 步临时接口清理计划</a>和公开接口验收项。</td><td>第 5 步分离训练与 dlogits 检查路径。</td></tr>
 <tr><td>2026-12-22 09:34</td><td><a href="#projection-grad">第 5 步 · 单卡梯度和性能摸底</a>，显存下降，耗时增加。</td><td>审查第五步代码并核对提交后再进入词表并行。</td></tr>
+<tr><td>2026-12-22 12:00</td><td><a href="#precision-replay">精度对照实验</a>，两条候选路径在 H=5120 样本上逐位一致。</td><td>核对融合路径的归约顺序和完整中间量驻留成本。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
