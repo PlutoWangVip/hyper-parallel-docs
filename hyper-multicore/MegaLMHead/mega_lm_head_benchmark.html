@@ -132,8 +132,8 @@ main td{overflow-wrap:anywhere}
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
-<p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，<a href="#ce-forward-parity">第 6.5 步 CE 前向</a>已取得 H=5120 逐 token 零误差结果。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
-<div class="meta">内容更新于 2026-12-22 22:31　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，<a href="#ce-forward-parity">第 6.5 步 CE 前向</a>已通过单卡回归，下一项为 6.6 CE 反向。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
+<div class="meta">内容更新于 2026-12-23 10:05　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
 <div class="updated">2026-12-22 14:33　·　整体流程与开发计划</div>
@@ -586,11 +586,15 @@ recheck511.log · recheck1024.log · recheck2048.log</pre>
 </tbody></table></div>
 <p><strong>归约边界</strong>　MegaLMHead 仍返回逐 token loss。回放脚本对全部标签有效的样本，用负 loss 作为单列目标 log 概率，调用 NLLLoss 复现原生 mean CE 的归约，并保留 Tensor.mean() 对照。两种归约之间仍相差 1 ULP。模型接入时需匹配实际归约与忽略标签的分母。</p>
 <p>阶段构建 <code>lmhead-65-5c54da8-full</code> 在物理卡 0 通过 20 项调度单测与 4 项单卡测试，4 条警告。块长 256、511、512、1024、2048、4096 的逐 token 结果均逐位一致。块长 512 的前反向 P50 为 60.798 ms，峰值增量 3827.57 MiB。dX、dW 仍有 918 和 208022 项差异，留待第 6.6、6.7 步。计时包含外部 NLL 归约。</p>
-<p>额外固定投影测试的 21 种词表宽度中，阶段构建仅 2048 仍有 12/65 行不同。已将整行路径末级改为单寄存器归约，新增 2048 回归用例。新构建已编译，待单卡复测。上述数据属于阶段构建。</p>
+<p>额外固定投影测试的 21 种词表宽度中，阶段构建仅 2048 仍有 12/65 行不同。已将整行路径末级改为单寄存器归约，新增 2048 回归用例。复测结果见下文。上述数据属于阶段构建。</p>
 <details><summary>实验归档</summary><pre>/data/wrk/ai_runs/
   lmhead-64-5c54da8/native_info.log
   lmhead-65-5c54da8-full/test.log
   lmhead-65-5c54da8-reg/build.log</pre></details>
+<div class="updated">2026-12-23 10:05　·　第 6.5 步单卡回归通过</div>
+<p>在 A5 物理卡 2 上复测末级单寄存器归约。固定投影后，词表宽度 2048 的逐 token loss 从 65 行中 12 行不同降至 0 行不同。21 种词表宽度各测 65 行，全部逐位一致。H=5120 样本的 6 种块长也全部通过，每种均核对了 4096 个 token。采用相同 NLL 平均归约时，原生和融合标量均为 <code>0.837502062320709228515625</code>。直接调用 Tensor.mean() 仍与 NLL 归约相差 1 ULP。</p>
+<p>块长 512 的融合前反向 P50 为 60.815 ms，峰值增量 3827.57 MiB。dX 和 dW 仍有 918、208022 项差异，分别在后续 CE 反向和矩阵乘梯度计算中继续定位。此次仅确认 CE 前向。</p>
+<p>归档 <code>/data/wrk/ai_runs/lmhead-65-5c54da8-reg/</code>。源码和样本校验通过，20 项调度单测和 4 项单卡测试通过，4 条警告。构建和测试退出码均为 0，详见 build.log、test.sh 和 test.log。</p>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -645,6 +649,7 @@ recheck511.log · recheck1024.log · recheck2048.log</pre>
 <tr><td>2026-12-22 16:12</td><td><a href="#projection-parity">第 6.4 步</a>，六种块长投影均逐位一致。</td><td>继续对齐 CE 前向。</td></tr>
 <tr><td>2026-12-22 18:10</td><td>登记 <a href="#blaze-regression">Blaze 补丁兼容性验证</a>。</td><td>第 6.5 步对齐 CE 前向，后续补做共享路径回归。</td></tr>
 <tr><td>2026-12-22 22:31</td><td><a href="#ce-forward-parity">第 6.5 步 CE 前向</a>，区分逐 token 精度与外部归约。</td><td>复测 2048 词表及 H=5120 样本。</td></tr>
+<tr><td>2026-12-23 10:05</td><td><a href="#ce-forward-parity">6.5 单卡回归通过</a>，2048 词表差异清零，21 种宽度全部通过。</td><td>6.6 CE 反向精度优化。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
