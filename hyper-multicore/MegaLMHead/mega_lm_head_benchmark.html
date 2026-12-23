@@ -127,13 +127,14 @@ main td{overflow-wrap:anywhere}
 <a class="l4" href="#precision-replay">2.12　零误差与显存代价</a>
 <a class="l4" href="#projection-parity">2.13　分块投影精度</a>
 <a class="l4" href="#ce-forward-parity">2.14　CE 前向精度</a>
+<a class="l4" href="#ce-backward-parity">2.15　CE 反向精度</a>
 <a class="l2" href="#acceptance">3. 最终验收项</a>
 <a class="l3" href="#results">验收对照表</a>
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
-<p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，<a href="#ce-forward-parity">第 6.5 步 CE 前向</a>已通过单卡回归，下一项为 6.6 CE 反向。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
-<div class="meta">内容更新于 2026-12-23 10:05　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，<a href="#ce-forward-parity">第 6.5 步 CE 前向</a>已通过单卡回归，<a href="#ce-backward-parity">6.6 CE 反向</a>已逐位对齐，下一项为 6.7 梯度计算与累加。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
+<div class="meta">内容更新于 2026-12-23 12:46　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
 <div class="updated">2026-12-22 14:33　·　整体流程与开发计划</div>
@@ -595,6 +596,20 @@ recheck511.log · recheck1024.log · recheck2048.log</pre>
 <p>在 A5 物理卡 2 上复测末级单寄存器归约。固定投影后，词表宽度 2048 的逐 token loss 从 65 行中 12 行不同降至 0 行不同。21 种词表宽度各测 65 行，全部逐位一致。H=5120 样本的 6 种块长也全部通过，每种均核对了 4096 个 token。采用相同 NLL 平均归约时，原生和融合标量均为 <code>0.837502062320709228515625</code>。直接调用 Tensor.mean() 仍与 NLL 归约相差 1 ULP。</p>
 <p>块长 512 的融合前反向 P50 为 60.815 ms，峰值增量 3827.57 MiB。dX 和 dW 仍有 918、208022 项差异，分别在后续 CE 反向和矩阵乘梯度计算中继续定位。此次仅确认 CE 前向。</p>
 <p>归档 <code>/data/wrk/ai_runs/lmhead-65-5c54da8-reg/</code>。源码和样本校验通过，20 项调度单测和 4 项单卡测试通过，4 条警告。构建和测试退出码均为 0，详见 build.log、test.sh 和 test.log。</p>
+<h4 id="ce-backward-parity">2.15　CE 反向精度优化</h4>
+<div class="updated">2026-12-23 12:46　·　第 6.6 步 · A5 单卡</div>
+<p>前向保存的两行 FP32 统计量改为行最大值和 <code>ln(sum(exp(logits − max)))</code>。反向按原生 LogSoftmaxGrad 的顺序执行两次减法、指数、乘法和减法。新旧统计量的第二行含义不同，前反向需使用同一构建。</p>
+<pre>logP = (logits − max) − logSum
+dLogP = 目标列取负上游梯度，其他列取 0
+dlogits = dLogP − exp(logP) × sum(dLogP)</pre>
+<p>H=5120 实际样本的 4096 行按块长 256、511、512、1024、2048、4096 逐块比对。每种块长检查 529530880 个梯度，FP32 捕获值及转为 BF16 的差异数均为 0。额外取 129 行，加入非均匀梯度、零梯度与忽略标签。初测有 14 个目标列的正负零符号不同，按原生逐行求和的零值符号修正后，块长 17、64、129 全部逐位通过。</p>
+<div class="grid"><table><thead><tr><th>训练回放 · 块长 512</th><th>第 6.5 步差异数</th><th>第 6.6 步差异数</th></tr></thead><tbody>
+<tr><td>逐 token loss / NLL 标量</td><td>0 / 0</td><td>0 / 0</td></tr>
+<tr><td>dX</td><td>918</td><td>0</td></tr>
+<tr><td>dW</td><td>208022</td><td>41916</td></tr>
+</tbody></table></div>
+<p>原生与融合 NLL 标量均为 <code>0.837502062320709228515625</code>。前反向 P50 为 60.925 ms，峰值增量 3827.57 MiB，同卡原生两轮为 44.296 和 44.270 ms、6076 MiB。第 6.7 步固定 dlogits 后核对 dW 的分块累加及舍入。</p>
+<details><summary>验证归档</summary><pre>/data/wrk/ai_runs/lmhead-66-5c54da8-zero/</pre><p>构建及测试记录见 build.log、test.log，分块检查见 check.py。物理卡 0，20 项调度单测和 4 项单卡测试通过，4 条警告。前一构建的零值定位见相邻目录 lmhead-66-5c54da8/zero.log。</p></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -650,6 +665,7 @@ recheck511.log · recheck1024.log · recheck2048.log</pre>
 <tr><td>2026-12-22 18:10</td><td>登记 <a href="#blaze-regression">Blaze 补丁兼容性验证</a>。</td><td>第 6.5 步对齐 CE 前向，后续补做共享路径回归。</td></tr>
 <tr><td>2026-12-22 22:31</td><td><a href="#ce-forward-parity">第 6.5 步 CE 前向</a>，区分逐 token 精度与外部归约。</td><td>复测 2048 词表及 H=5120 样本。</td></tr>
 <tr><td>2026-12-23 10:05</td><td><a href="#ce-forward-parity">6.5 单卡回归通过</a>，2048 词表差异清零，21 种宽度全部通过。</td><td>6.6 CE 反向精度优化。</td></tr>
+<tr><td>2026-12-23 12:46</td><td><a href="#ce-backward-parity">6.6 单卡 CE 反向</a>，dlogits 与 dX 逐位一致。</td><td>核对 dW 累加误差。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
