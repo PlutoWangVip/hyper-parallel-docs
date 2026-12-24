@@ -745,6 +745,30 @@ strict.run · single.run · tokens.retry · replay.repeat 及对应 .rc</pre></d
 run.sh · bench.py · analysis.py · analysis.log · run.exit
 iso.sh · isolate.py · isoread.py · isoread.log · iso.exit
 原始记录包括 tp*_r*_*.json、iso*.json、trace_view.json、kernel_details.csv</pre></details>
+<h4 id="model-share">2.23　整模训练中的 LMHead 占比与通信成本</h4>
+<div class="updated"><time datetime="2026-12-24T19:20+08:00">12 月 24 日 19:20</time>　·　原生整模分段与独立通信实验</div>
+<div class="hint"><strong>当前裁剪模型的峰值出现在主干反向。</strong> 单独缩小 LMHead 内部的临时张量，预计难以降低这组配置的整步峰值。需关注 LMHead 结束后仍然存活的张量和训练吞吐。</div>
+<p>在 A5 4、5 号卡重跑原生 DeepSeek V4.1 Flash 的 H5120 配置，4 层、8 个路由专家，DP2、EP2、TP1、FSDP2，每卡每步 4 个 microbatch。8 步两卡的 loss、梯度范数与历史记录逐步相同。第 3–7 步按整步耗时较长的 rank 计算占比，再取中位数。整步采用同步墙钟时间，阶段用 NPU Event 计时。输出投影开始至 CE 返回，以及 loss 收到梯度至投影输入收到梯度，计入 LMHead。中间的 loss 处理间隔和后续梯度同步未单独归入 LMHead。</p>
+<div class="grid"><table><thead><tr><th>原生训练指标</th><th>结果</th><th>解读</th></tr></thead><tbody>
+<tr><td>整步 P50</td><td>4257.54 ms</td><td>含取数、4 次前反向和一次参数更新</td></tr>
+<tr><td>LMHead 与 CE</td><td>前向 60.74 ms，反向 140.79 ms</td><td>合计 P50 为 201.42 ms，占比中位数 4.75%，各项独立统计</td></tr>
+<tr><td>LMHead 窗口最高已分配显存</td><td>32.02 GiB</td><td>出现在 CE 反向，包含进入该阶段前仍驻留的其他张量</td></tr>
+<tr><td>整步最高已分配显存</td><td>34.64 GiB</td><td>两卡共 10 个稳态观测均在投影输入收到梯度后的主干反向达到峰值，两窗口最高值相差 2.62 GiB</td></tr>
+</tbody></table></div>
+<p>按第 2.22 节 TP1 回放差值粗估，若每次多 11.15 ms 且其余部分不变，整步增加约 44.6 ms（1.05%）。这是线性估算，需接入融合路径后做整模 A/B。若整步显存、可训练规模和吞吐均无改善，不能用局部显存节省抵消训练变慢。另测长序列和更大 microbatch 时，应重新检查峰值发生位置。</p>
+<h5>独立 AllReduce 测量</h5>
+<p>当前整模 TP1 没有词表并行通信。下表在相同 4096 个 token、H=5120 下单独复现通信负载，使用 TP2 卡 4、5 和 TP4 卡 2–5。预热后测 20 组，每组连续执行 20 次，按组取慢卡平均单次耗时，再统计 P50。连跑独立测量，不等于实际训练关键路径上的等待。</p>
+<div class="grid"><table><thead><tr><th>每 rank 输入</th><th>TP2</th><th>TP4</th></tr></thead><tbody>
+<tr><td>行最大值 MAX，16 KiB</td><td>0.054 ms</td><td>0.058 ms</td></tr>
+<tr><td>目标项与指数和 SUM，32 KiB</td><td>0.055 ms</td><td>0.059 ms</td></tr>
+<tr><td>dX SUM，40 MiB</td><td>0.891 ms</td><td>0.481 ms</td></tr>
+<tr><td>三项连续执行</td><td>0.921 ms</td><td>0.515 ms</td></tr>
+</tbody></table></div>
+<p>固定 T、H 且需要 dX 时，TP&gt;1 的通信输入总量为 12T + 2TH 字节。整批归约次数不随分块数和 TP 度增加。实际链路流量、等待和耗时受算法、拓扑及各卡到达时间影响。TP4 实验仅覆盖通信，未测 TP4 训练或算子性能。</p>
+<details><summary>实验记录</summary><pre>/data/wrk/ai_runs/lmhead-8-ea9c693/whole/
+phase.py · run.sh · model.yaml · 20261224-191621/manifest
+20261224-191621/phase0.jsonl · phase1.jsonl · phases.log · exit
+comm.py · comm.sh · comm2.exit · comm4.exit · summary.log</pre></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
