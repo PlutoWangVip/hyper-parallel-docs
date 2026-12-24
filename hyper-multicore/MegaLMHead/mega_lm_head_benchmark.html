@@ -765,6 +765,7 @@ strict.run · single.run · tokens.retry · replay.repeat 及对应 .rc</pre></d
 <tr><td>2026-12-24 10:49</td><td>准备 H5120 重采样，定位原生设备初始化超时。</td><td>恢复设备后验证 6.7。</td></tr>
 <tr><td>2026-12-24 10:11</td><td>新 A5 环境配置。Ascend950 wheel 已编译并安装，20 项调度单测通过。</td><td>核对卡状态并恢复 H5120 样本。</td></tr>
 <tr><td>2026-12-23 16:14</td><td><a href="#dw-parity">6.7 本地实现</a>，补充逐位梯度检查。</td><td>在 A5 对照 dW 归约顺序并测量显存。</td></tr>
+<tr><td>2026-12-24 16:41</td><td>第 7 步本地提交 <code>ea9c693</code>。用枚举标明 Tiling 输入及属性顺序，统一 CE 标签判断，补测非法标签。A5 卡 4、5 全量构建后 25 项回归通过，5 条警告。</td><td>H5120 单卡和双卡复算路径逐位一致，双卡默认梯度差异保持不变。验证记录见 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/review/verify.log</code>。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
