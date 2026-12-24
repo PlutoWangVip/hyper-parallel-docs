@@ -134,8 +134,8 @@ main td{overflow-wrap:anywhere}
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
-<p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，<a href="#ce-forward-parity">第 6.5 步 CE 前向</a>已通过单卡回归，<a href="#ce-backward-parity">6.6 CE 反向</a>已逐位对齐，<a href="#dw-parity">6.7 梯度计算与累加</a>待 A5 验证。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
-<div class="meta">内容更新于 2026-12-24 10:49　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，<a href="#ce-forward-parity">第 6.5 步 CE 前向</a>已通过单卡回归，<a href="#ce-backward-parity">6.6 CE 反向</a>已逐位对齐，<a href="#dw-parity">6.7 梯度计算与累加</a>在原 H5120 样本上逐位一致，单卡耗时仍高于原生。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
+<div class="meta">内容更新于 2026-12-24 11:45　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
 <div class="updated">2026-12-22 14:33　·　整体流程与开发计划</div>
@@ -626,7 +626,22 @@ bash build.sh --soc-list ascend950 --jobs 16</pre>
 <p>Ascend950 wheel 已编译并安装，20 项调度单测通过。 构建日志及依赖清单位于 <code>/home/wrk/hmc67/</code>。本次未验证 NPU 数值与性能。新机原路径缺少 H5120 的 <code>lmhead.pt</code>。</p>
 <div class="updated">2026-12-24 10:49　·　设备诊断与 H5120 重新采样准备</div>
 <p>逐卡执行 <code>npu-smi info -t proc-mem -i ID</code>，0–7 卡均未显示进程。7 张卡单独查询 health 超时，4 卡单测超时（退出码 124）。5 卡原生 <code>torch.npu.set_device</code> 未返回，限时退出码 137。日志显示 URMA ioctl 超时（errno 110）和 HDC 导入远端 JFR 失败。设备初始化受阻，尚不能判断融合算子精度或耗时。证据见 <code>/home/wrk/hmc67/diag/smoke5.log</code> 和 <code>test67.log</code>（上级目录）。</p>
-<p>在 <code>/home/wrk/h5120</code> 按旧报告重建配置，HyperParallel 1cf46869，H=5120，4 层，8 个路由专家，DP2、EP2、TP1。Flash-1214 分词器的 129280 项映射与仓库参考一致，已生成 Engram 和 128 条文本。Trainer 配置解析已通过，采样脚本尚未实跑。 待设备恢复后，取第 8 步 rank 0 首个 microbatch 重新采样，单独保存新摘要并在同一份输入上比较原生与融合实现。</p>
+<p>在 <code>/home/wrk/h5120</code> 按旧报告重建配置，HyperParallel 1cf46869，H=5120，4 层，8 个路由专家，DP2、EP2、TP1。Flash-1214 分词器的 129280 项映射与仓库参考一致，已生成 Engram 和 128 条文本。Trainer 配置解析已通过，采样脚本尚未实跑。 旧机恢复后已找回原样本，本轮无需重新采样。</p>
+<div class="updated">2026-12-24 11:45　·　6.7 旧 A5 原样本回放</div>
+<p>旧机 <code>a5</code> 上的原始 <code>lmhead.pt</code> 通过 SHA256 校验。基于 <code>5c54da8</code> 和未提交的工作区改动重新编译，物理卡 4 通过 20 项调度单测、4 项单卡测试（4 条警告）。</p>
+<p><strong>逐位精度</strong>　块长 512 时，原生和融合的 NLL 标量均为 <code>0.837502062320709228515625</code>，上游梯度 8192。块长 256、511、512、1024、2048、4096 下，逐 token Loss、FP32 与 BF16 dlogits、dX、dW 差异项均为 0。额外的 129 行忽略标签和非均匀梯度用例也通过 CE 检查。</p>
+<p><strong>dW 差异定位</strong>　固定原生 BF16 dlogits 与 X，按 512 行分块做 GEMM、FP32 累加后转 BF16，复现了 41916 项差异。一次完整 GEMM 与原生 dW 差异为 0。结果支持分块改变归约顺序的判断，范围限于本次样本。</p>
+<p><strong>前反向性能</strong>　物理卡 4 首轮融合 P50 为 57.400 ms，原生两轮为 44.264 和 44.285 ms。以下为物理卡 1 的连续对照，块长 512，含外部 NLL 归约，每种实现预热 3 次、计时 10 次。峰值为相对每次执行前已分配显存的增量。</p>
+<div class="grid"><table><thead><tr><th>H5120 单卡</th><th>前反向 P50</th><th>峰值增量</th><th>dW 差异项</th></tr></thead><tbody>
+<tr><td>原生（6.7 前后）</td><td>44.275 / 44.259 ms</td><td>6076.00 MiB</td><td>参考</td></tr>
+<tr><td>6.6 分块累加</td><td>61.257 ms</td><td>3827.57 MiB</td><td>41916</td></tr>
+<tr><td>6.7 完整 dW GEMM</td><td>57.542 ms</td><td>2332.57 MiB</td><td>0</td></tr>
+</tbody></table></div>
+<p>6.7 较原生少用 3743.43 MiB（61.6%），较 6.6 少用 1495 MiB。P50 较 6.6 下降 6.1%，较原生首轮增加约 30.0%。该结果只覆盖单卡算子回放，长序列下完整 dlogits 的成本仍需验证。</p>
+<details><summary>运行归档</summary><pre>/data/wrk/ai_runs/lmhead-67-5c54da8/
+build.log · test.log · fixed.log · paired.log
+/data/wrk/hp-dsv41/bench/h5120/runs/20261218-154416-model-2/lmhead.pt
+SHA256 a71d299e43c52f22dd51347624f6b8975e655e15a7848f1bb409183f9de32466</pre><p>卡 4 的追加对照在两次运行之间未通过空闲检查，未使用该次不完整记录。</p></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -683,6 +698,7 @@ bash build.sh --soc-list ascend950 --jobs 16</pre>
 <tr><td>2026-12-22 22:31</td><td><a href="#ce-forward-parity">第 6.5 步 CE 前向</a>，区分逐 token 精度与外部归约。</td><td>复测 2048 词表及 H=5120 样本。</td></tr>
 <tr><td>2026-12-23 10:05</td><td><a href="#ce-forward-parity">6.5 单卡回归通过</a>，2048 词表差异清零，21 种宽度全部通过。</td><td>6.6 CE 反向精度优化。</td></tr>
 <tr><td>2026-12-23 12:46</td><td><a href="#ce-backward-parity">6.6 单卡 CE 反向</a>，dlogits 与 dX 逐位一致。</td><td>核对 dW 累加误差。</td></tr>
+<tr><td>2026-12-24 11:45</td><td>旧 A5 原样本通过 6.7 精度回放，记录显存和耗时。</td><td>分析耗时并评估长序列显存。</td></tr>
 <tr><td>2026-12-24 10:49</td><td>准备 H5120 重采样，定位原生设备初始化超时。</td><td>恢复设备后验证 6.7。</td></tr>
 <tr><td>2026-12-24 10:11</td><td>新 A5 环境配置。Ascend950 wheel 已编译并安装，20 项调度单测通过。</td><td>核对卡状态并恢复 H5120 样本。</td></tr>
 <tr><td>2026-12-23 16:14</td><td><a href="#dw-parity">6.7 本地实现</a>，补充逐位梯度检查。</td><td>在 A5 对照 dW 归约顺序并测量显存。</td></tr>
