@@ -135,7 +135,7 @@ main td{overflow-wrap:anywhere}
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
 <p><strong>当前进度　开发第 6 步 · 精度优化</strong>　前 5 步已完成并在本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，<a href="#ce-forward-parity">第 6.5 步 CE 前向</a>已通过单卡回归，<a href="#ce-backward-parity">6.6 CE 反向</a>已逐位对齐，<a href="#dw-parity">6.7 梯度计算与累加</a>待 A5 验证。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
-<div class="meta">内容更新于 2026-12-23 16:14　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
+<div class="meta">内容更新于 2026-12-24 10:11　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
 <div class="updated">2026-12-22 14:33　·　整体流程与开发计划</div>
@@ -612,12 +612,18 @@ dlogits = dLogP − exp(logP) × sum(dLogP)</pre>
 <p>原生与融合 NLL 标量均为 <code>0.837502062320709228515625</code>。前反向 P50 为 60.925 ms，峰值增量 3827.57 MiB，同卡原生两轮为 44.296 和 44.270 ms、6076 MiB。第 6.7 步固定 dlogits 后核对 dW 的分块累加及舍入。</p>
 <details><summary>验证归档</summary><pre>/data/wrk/ai_runs/lmhead-66-5c54da8-zero/</pre><p>构建及测试记录见 build.log、test.log，分块检查见 check.py。物理卡 0，20 项调度单测和 4 项单卡测试通过，4 条警告。前一构建的零值定位见相邻目录 lmhead-66-5c54da8/zero.log。</p></details>
 <h4 id="dw-parity">2.16　dX、dW 精度优化</h4>
-<div class="updated">2026-12-23 16:14　·　第 6.7 步 · 本地实现，待 A5 编译和验证</div>
+<div class="updated">2026-12-23 16:14　·　第 6.7 步 · 本地实现</div>
 <p>第 6.6 步块长 512 回放中 dX 已逐位一致，dW 有 41916 项差异。待验证的原因是按 token 切分了 dW 的归约维度，改变了 FP32 加法分组。需固定 dlogits 对比完整 GEMM、分块 GEMM 和融合实现。</p>
 <pre>分块重算投影和 CE 反向 → 各块 dX 直接写回
 需要 dW 时，保留各块 BF16 dlogits → 最后一块完成后执行一次 dlogitsᵀ × X → BF16 dW</pre>
 <p>按当前样本 T=4096、H=5120、V=129280 估算，反向完整 dlogits 占 1010 MiB，替代原有单块缓冲，省去 2525 MiB 的 FP32 dW 缓冲及单独转换。仅求 dX 时仍复用一个块。完整 dlogits 随 T 增长，需单独评估长序列代价。以上为张量容量，实际峰值和耗时待测。</p>
-<p>Python 语法、接口声明和分块边界算术检查已完成。A5 SSH 连接超时，尚无此次修改的设备端结果。内部 ACLNN 新增 BF16 dW 输出，需要配套重编译。</p>
+<p>Python 语法、接口声明和分块边界算术检查已完成。内部 ACLNN 新增 BF16 dW 输出，需与 Python 封装配套使用。</p>
+<div class="updated">2026-12-24 10:11　·　新 A5 构建与验证</div>
+<p>新主机 <code>a5wrk</code> 可枚举 8 张 NPU。同步 <code>megalmhead</code> 分支 <code>5c54da8</code> 及本地未提交改动，586 个文件逐一校验通过。独立环境为 Python 3.11.16、PyTorch 2.9.0、torch_npu 2.9.0.post9、CANN 9.2.0。5 项原生依赖均已按 arch35 锁文件验证。</p>
+<pre>source /home/wrk/hmc67/activate.sh
+cd /home/wrk/hyper-multicore
+bash build.sh --soc-list ascend950 --jobs 16</pre>
+<p>Ascend950 wheel 已编译并安装，20 项调度单测通过。 构建日志及依赖清单位于 <code>/home/wrk/hmc67/</code>。本次未验证 NPU 数值与性能。新机原路径缺少 H5120 的 <code>lmhead.pt</code>，需要恢复同一份输入并核验摘要后再回放。</p>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -674,6 +680,7 @@ dlogits = dLogP − exp(logP) × sum(dLogP)</pre>
 <tr><td>2026-12-22 22:31</td><td><a href="#ce-forward-parity">第 6.5 步 CE 前向</a>，区分逐 token 精度与外部归约。</td><td>复测 2048 词表及 H=5120 样本。</td></tr>
 <tr><td>2026-12-23 10:05</td><td><a href="#ce-forward-parity">6.5 单卡回归通过</a>，2048 词表差异清零，21 种宽度全部通过。</td><td>6.6 CE 反向精度优化。</td></tr>
 <tr><td>2026-12-23 12:46</td><td><a href="#ce-backward-parity">6.6 单卡 CE 反向</a>，dlogits 与 dX 逐位一致。</td><td>核对 dW 累加误差。</td></tr>
+<tr><td>2026-12-24 10:11</td><td>新 A5 环境配置。Ascend950 wheel 已编译并安装，20 项调度单测通过。</td><td>核对卡状态并恢复 H5120 样本。</td></tr>
 <tr><td>2026-12-23 16:14</td><td><a href="#dw-parity">6.7 本地实现</a>，补充逐位梯度检查。</td><td>在 A5 对照 dW 归约顺序并测量显存。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
