@@ -794,6 +794,29 @@ build.log · taskprobe.py · probe.log · ab8.py · ab.log
 tuned/runcheck.sh · runcheck.log · traces/ · compare.sh · compare.log
 tuned/launch1024/counts.log · tuned/scratch_test/ · tuned/scratch.py</pre>
 <p>组合测试启动脚本的首次分支语法错误在运行测试前修正。最终回归、对照与 Trace 以 runcheck.exit、compare.exit 和 launch1024/trace.exit 为准。</p></details>
+<h4 id="tail84">2.26　8.4 反向复用最后一块 logits</h4>
+<p>更新于 2026-12-24 21:36　基于 78175b7 的独立改动。仅测试 H5120 算子回放，4096 个 token，词表 129280。</p>
+<p>开启 <code>cache_last_chunk=True</code> 后，前向保留已完成 Split-K 修正的最后一块 BF16 logits。反向 Cube 保留事件通知，跳过该块投影。Vector 从缓存读取，写入独立的 dlogits，dX、dW 的计算顺序不变。默认关闭。单块或末块不足时继续重算，避免保存全部 logits 或为短尾块占用整块空间。</p>
+<p>块长 1024 时，反向投影从 4 块减至 3 块。块长 2048 时从 2 块减至 1 块。下表均为关闭 → 开启缓存，降幅以同块长的融合路径为基准。若按 1024 的单块字节数约束驻留，2048 仅供评估。</p>
+<div class="grid"><table><thead><tr><th>路径</th><th>块长</th><th>反向 P50（ms）</th><th>总耗时 P50（ms）</th><th>总耗时降幅</th><th>每卡峰值增量（MiB）</th></tr></thead><tbody>
+<tr><td>TP1</td><td>1024</td><td>38.662 → 35.431</td><td>52.972 → 49.798</td><td>5.99%</td><td>2336.57 → 2589.07</td></tr>
+<tr><td>TP2 默认</td><td>1024</td><td>20.403 → 18.800</td><td>27.945 → 26.359</td><td>5.67%</td><td>1192.33 → 1318.58</td></tr>
+<tr><td>TP2 复算指数和</td><td>1024</td><td>20.404 → 18.818</td><td>36.693 → 35.104</td><td>4.33%</td><td>1192.33 → 1318.58</td></tr>
+<tr><td>TP1</td><td>2048</td><td>38.201 → 32.615</td><td>52.444 → 46.923</td><td>10.53%</td><td>2336.57 → 2841.57</td></tr>
+<tr><td>TP2 默认</td><td>2048</td><td>20.135 → 17.407</td><td>27.543 → 24.855</td><td>9.76%</td><td>1192.33 → 1444.83</td></tr>
+<tr><td>TP2 复算指数和</td><td>2048</td><td>20.118 → 17.423</td><td>36.118 → 33.398</td><td>7.53%</td><td>1532.14 → 1783.64</td></tr>
+</tbody></table></div>
+<p>计时使用 A5 卡 4 和卡 4、5。两轮正反序，每种配置每轮预热 5 次，分段计时 10 次，连续计时 20 次。反向与总耗时分别统计，TP2 每次取两卡较慢值。峰值增量按本轮开始时已分配显存扣除输入与权重。缓存本身占用 2 × 块长 × 本卡词表大小字节，峰值还受其他临时张量生存期影响。</p>
+<p><strong>与原生 AC 比较</strong>　2048 下 TP1 缓存后仍比 46.228 ms 慢约 1.5%，TP2 复算指数和仍比 28.121 ms 慢约 18.8%。TP2 默认路径更快，但梯度尚未与原生逐位对齐。保留默认关闭，不能将算子降幅视为整模加速。</p>
+<p><strong>Launch</strong>　1024 单独采集 Level1。缓存开关前后 TP1 均为 11 次，TP2 默认和复算指数和每卡分别为 39、56 次。其中均含前后向各一次 HyperMegaLmHead，TP2 每卡 3 次 AllReduce。</p>
+<p><strong>设备任务</strong>　TP1 块长 1024，对比 8.3 与本次设备 Trace，Cube 0 的第 4 个反向投影任务从 3183.789 µs 缩至 0.102 µs。前三块仍各约 3152 µs。保留队列与事件依赖，减少的计算发生在同一次反向提交内部。</p>
+<p><strong>精度</strong>　30 项回归通过，5 条警告。覆盖单块、非整除、Split-K 尾块、重复反向及单独求 dX 或 dW。1024 和 2048 下，TP1 的逐 token loss、标量 loss（0.837502062320709228515625）、dX、dW 与原生逐位一致。TP2 两条路径切换缓存前后，两卡 loss、dX、dW 均无位差。与原生 TP2 比较，复算指数和路径逐位对齐。默认路径标量 loss 一致，但每卡 dX 仍有 111106 个元素不同，rank 0、1 的 dW 分别有 12017、11148 个元素不同。</p>
+<details><summary>实测证据</summary><pre>/data/wrk/ai_runs/lmhead-7-fd3077e/opt84/
+rebuild.sh · rebuild.log · wheel.sha256 · ../full84.sha
+validate84.sh · validate84.log · suite.log · single.log · tp1_2048.log
+strict.log · tokens.log · tp2.log · parity84.sh · parity84.log
+perf1024/ · perf2048/ · launch1024/counts.log · traces/backward.json</pre>
+<p>首次编译因 Host Tiling 变量重名失败，修正后完整构建成功。样本和 12 个改动文件均已校验 SHA256。结果仅覆盖本次样本，不含模型训练或参数更新。</p></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -859,6 +882,7 @@ tuned/launch1024/counts.log · tuned/scratch_test/ · tuned/scratch.py</pre>
 <tr><td>2026-12-23 16:14</td><td><a href="#dw-parity">6.7 本地实现</a>，补充逐位梯度检查。</td><td>在 A5 对照 dW 归约顺序并测量显存。</td></tr>
 <tr><td>2026-12-24 16:41</td><td>第 7 步本地提交 <code>ea9c693</code>。用枚举标明 Tiling 输入及属性顺序，统一 CE 标签判断，补测非法标签。A5 卡 4、5 全量构建后 25 项回归通过，5 条警告。</td><td>H5120 单卡和双卡复算路径逐位一致，双卡默认梯度差异保持不变。验证记录见 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/review/verify.log</code>。</td></tr>
 <tr><td>2026-12-24 17:19</td><td>完成<a href="#perf-start">第 8 步调优前性能分析</a>，对照原生、融合及精度复算路径。</td><td>优先验证块长 1024 和反向重算开销，未改变产品配置。</td></tr>
+<tr><td>2026-12-24 21:36</td><td><a href="#tail84">8.4 反向尾块复用</a>，完成 H5120 双块长精度、耗时、峰值和 Launch 对照。</td><td>保留默认重算，按显存预算选择是否缓存。</td></tr>
 <tr><td>2026-12-24 20:10</td><td>完成<a href="#pipeline8">反向流水、轮询与分块实测</a>，记录<a href="#recompute8">重算和通信实验</a>。</td><td>保留分块存储限制，继续降低重复投影成本。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
