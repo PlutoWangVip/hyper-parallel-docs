@@ -694,6 +694,14 @@ final610.sha256 · finaltest.sh · finaltest.log</pre>
 <details><summary>复测证据</summary><pre>/data/wrk/ai_runs/lmhead-7-fd3077e/
 build.log · wheel.sha256 · check.log · replay.log · probe.log · chunks.log · single.log · verify2.log
 strict.run · single.run · tokens.retry · replay.repeat 及对应 .rc</pre></details>
+<h4 id="tp2-recompute-cost">2.21　TP2 精度复算的额外开销</h4>
+<div class="updated"><time datetime="2026-12-24T16:01+08:00">12 月 24 日 16:01</time>　·　H5120，卡 4、5，每卡一次前反向</div>
+<p>开启 <code>recompute_vocab_sum</code> 后，前向额外执行一次分片投影。以乘加计 2 FLOPs，增加 2 × 4096 × 5120 × 64640 ≈ 2.711 TFLOPs/卡。默认前反向有前向投影、反向投影重算、dX、dW 四份等量矩阵乘法，开启后为五份，GEMM 计算量增加 25%。另对 264765440 个元素执行类型转换、减法、指数及按行归约，替代原来 4096 行的重标定。耗时增幅需另测。</p>
+<div class="grid"><table><thead><tr><th>请求块长</th><th>复算块长 × 块数</th><th>默认 → 复算 Launch</th><th>净增加</th><th>异步拷贝（单列）</th></tr></thead><tbody>
+<tr><td>512</td><td>512 × 8</td><td>39 → 76</td><td>37</td><td>3 → 11</td></tr>
+<tr><td>511</td><td>256 × 16</td><td>39 → 116</td><td>77</td><td>3 → 19</td></tr>
+</tbody></table></div>
+<p>Profiler Level1，预热后采集一次，两个 rank 计数一致。按完整 AscendCL@aclrtLaunchKernel 前缀事件计数。每个复算块新增 MatMulV3、Cast、Sub、Exp、ReduceSum 各一次，扣除默认的 Sub、Exp、Mul，净增 5 × 复算块数 − 3。三次 AllReduce 与两个 HyperMegaLmHead 提交均不变。证据保存在 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/launch7/</code> 的 measure.sh、measure.py、measure.exit、count.py 和 count.log。</p>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
