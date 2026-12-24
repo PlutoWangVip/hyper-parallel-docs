@@ -137,7 +137,7 @@ main td{overflow-wrap:anywhere}
 <a class="l2" href="#progress">附录　开发日志</a></nav>
 <main>
 <h1 id="overview">MegaLMHead 开发进度</h1>
-<p><strong>当前进度　<a href="#tp2-check">第 7 步词表并行验证</a></strong>　前 6 步已本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，<a href="#ce-forward-parity">第 6.5 步 CE 前向</a>已通过单卡回归，<a href="#ce-backward-parity">6.6 CE 反向</a>已逐位对齐，<a href="#dw-parity">6.7 梯度计算与累加</a>在原 H5120 样本上逐位一致，单卡耗时仍高于原生。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
+<p><strong>当前进度　<a href="#perf-start">第 8 步调优前性能分析已完成</a></strong>　前 7 步已本地提交。<a href="#projection-parity">第 6.4 步投影已逐位一致</a>，<a href="#ce-forward-parity">第 6.5 步 CE 前向</a>已通过单卡回归，<a href="#ce-backward-parity">6.6 CE 反向</a>已逐位对齐，<a href="#dw-parity">6.7 梯度计算与累加</a>在原 H5120 样本上逐位一致，单卡耗时仍高于原生。<a href="#dev-plan">查看 11 步开发计划</a>　·　<a href="mega_lm_head_baseline_h5120.html">性能基线</a></p>
 <div class="meta">内容更新于 2026-12-24 14:56　·　开发分支 <code>megalmhead</code>　·　<a href="mega_lm_head_design.html">方案设计</a>　·　<a href="#progress">开发日志</a></div>
 <p class="meta">下方时间按各组内容的更新时间标注，历史记录取 Git 提交时间，均为北京时间。实验执行时间见对应运行记录。</p>
 <h2 id="plan">1. 整体开发流程</h2>
@@ -153,7 +153,7 @@ main td{overflow-wrap:anywhere}
 <tr><td>5</td><td><a href="#projection-grad">计算 dX、累加 dW</a></td><td>已完成</td><td>本地提交 <code>5c54da8</code></td></tr>
 <tr><td>6</td><td><a href="#precision-cost">精度优化</a></td><td>已完成</td><td>单卡样本逐位一致，资源成本和兼容性已验证。本地提交 <code>fd3077e</code></td></tr>
 <tr><td>7</td><td><a href="#tp2-check">词表并行</a></td><td>已实测</td><td>验证 TP2 的 CE 归约、dX 通信及各卡 dW 分片。</td></tr>
-<tr><td>8</td><td><a href="#tuning-backlog">性能调优</a></td><td>待开始</td><td>定位单卡耗时回退，测量 TP2 通信和精度代价，优化分块与同步，逐项回归精度。</td></tr>
+<tr><td>8</td><td><a href="#perf-start">性能调优</a></td><td>分析完成，待优化</td><td>定位单卡耗时回退，测量 TP2 通信和精度代价，优化分块与同步，逐项回归精度。</td></tr>
 <tr><td>9</td><td><a href="#results">正式 Benchmark</a></td><td>待开始</td><td>按 H=5120 基线对比 TP1、TP2 耗时、峰值显存和 Kernel Launch。</td></tr>
 <tr><td>10</td><td><a href="#files">HyperParallel 接入</a></td><td>待开始</td><td>接入 DeepSeek V4.1，核对首步更新和多步训练结果。</td></tr>
 <tr><td>11</td><td><a href="#acceptance">最终验收</a></td><td>待开始</td><td>复测正确性与性能，完成临时接口清理和评审报告。</td></tr>
@@ -702,6 +702,49 @@ strict.run · single.run · tokens.retry · replay.repeat 及对应 .rc</pre></d
 <tr><td>511</td><td>256 × 16</td><td>39 → 116</td><td>77</td><td>3 → 19</td></tr>
 </tbody></table></div>
 <p>Profiler Level1，预热后采集一次，两个 rank 计数一致。按完整 AscendCL@aclrtLaunchKernel 前缀事件计数。每个复算块新增 MatMulV3、Cast、Sub、Exp、ReduceSum 各一次，扣除默认的 Sub、Exp、Mul，净增 5 × 复算块数 − 3。三次 AllReduce 与两个 HyperMegaLmHead 提交均不变。证据保存在 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/launch7/</code> 的 measure.sh、measure.py、measure.exit、count.py 和 count.log。</p>
+<h4 id="perf-start">2.22　第 8 步 · 调优前性能分析</h4>
+<div class="updated"><time datetime="2026-12-24T17:19+08:00">12 月 24 日 17:19</time>　·　Ascend 950 / H5120 / <code>ea9c693</code>，尚未修改算子</div>
+<div class="hint"><strong>先解决反向重复投影，再降低 TP2 精度复算的成本。</strong> 默认融合已降低每卡峰值增量和 Launch 次数，但 TP1、TP2 总耗时分别高于同轮原生 24.1%、7.6%。TP2 逐位对齐路径高出 37.3%。</div>
+<h5>一、优化目标与对照口径</h5>
+<p>按相同 TP 度比较。优先降低 LMHead 一次前反向总耗时 P50，同时检查 P95、每卡峰值增量和前向结束后驻留。Launch 与通信次数用于解释耗时。精度逐项比对 token loss、标量 loss、dX 和分片 dW。TP2 默认路径已知存在梯度差异，零误差场景以开启复算的路径为准。</p>
+<p><a href="mega_lm_head_baseline_h5120.html">历史 H5120 基线</a>的原生 TP1 / TP2 P50 为 46.222 / 28.177 ms。本次复测分别为 46.362 / 29.193 ms，后续差值均采用本次同轮、同卡的原生对照。保留投影非重入式 checkpoint（下表 AC），另测关闭 AC。融合路径由算子内部重算，外部不再套用 checkpoint。</p>
+<h5>二、每次前反向的实测结果</h5>
+<div class="grid"><table><thead><tr><th>路径</th><th>前向 P50<br>ms</th><th>反向 P50<br>ms</th><th>总 P50<br>ms</th><th>总 P95<br>ms</th><th>每卡峰值增量<br>MiB</th><th>Launch<br>每卡，异值列 R0 / R1</th><th>AllReduce</th></tr></thead><tbody>
+<tr><td>TP1 原生 AC</td><td>15.523</td><td>30.926</td><td>46.362</td><td>46.509</td><td>6076.00</td><td>12</td><td>0</td></tr>
+<tr><td>TP1 原生无 AC</td><td>15.275</td><td>30.906</td><td>46.149</td><td>46.215</td><td>6076.00</td><td>12</td><td>0</td></tr>
+<tr><td>TP1 融合</td><td>15.475</td><td>42.316</td><td>57.512</td><td>57.609</td><td>2332.57</td><td>11</td><td>0</td></tr>
+<tr><td>TP2 原生 AC</td><td>11.535</td><td>17.659</td><td>29.193</td><td>29.524</td><td>4562.08</td><td>68 / 47</td><td>4</td></tr>
+<tr><td>TP2 原生无 AC</td><td>11.418</td><td>17.417</td><td>28.690</td><td>29.464</td><td>4562.08</td><td>68 / 47</td><td>4</td></tr>
+<tr><td>TP2 融合默认</td><td>8.991</td><td>23.205</td><td>31.425</td><td>31.533</td><td>1192.33</td><td>39</td><td>3</td></tr>
+<tr><td>TP2 融合复算</td><td>17.725</td><td>23.248</td><td>40.096</td><td>40.285</td><td>1192.33</td><td>76</td><td>3</td></tr>
+</tbody></table></div>
+<p>单卡节省 61.6% 峰值增量，双卡节省 73.9%。在当前样本上，TP1 要追平本轮原生还需减少 11.150 ms，TP2 默认需减少 2.232 ms，复算需减少 10.903 ms。这些是当前差距，后续验收门槛由正式规模和精度要求决定。</p><figure style="margin:1em 0"><figcaption><strong>总耗时相对同轮原生 AC 的差距</strong>　条形越短越好，单位 ms</figcaption><div style="display:grid;grid-template-columns:6em 1fr 5em;align-items:center;gap:8px;margin:8px 0"><span>TP1 融合</span><div style="background:#eaf0f5"><div style="height:14px;background:#b95c26;width:92.92%"></div></div><strong>+11.150</strong></div><div style="display:grid;grid-template-columns:6em 1fr 5em;align-items:center;gap:8px;margin:8px 0"><span>TP2 默认</span><div style="background:#eaf0f5"><div style="height:14px;background:#b95c26;width:18.60%"></div></div><strong>+2.232</strong></div><div style="display:grid;grid-template-columns:6em 1fr 5em;align-items:center;gap:8px;margin:8px 0"><span>TP2 复算</span><div style="background:#eaf0f5"><div style="height:14px;background:#b95c26;width:90.86%"></div></div><strong>+10.903</strong></div></figure><h5>三、时间花在哪里</h5>
+<p><strong>反向是首要瓶颈。</strong> TP1 前向仅差 0.049 ms，反向多 11.390 ms。TP2 默认前向省 2.544 ms，反向多 5.546 ms。原生开启和关闭 AC 时 Trace 均只有 3 个 MatMulV3，不能把原生投影 checkpoint 视为一定会多做一次投影。融合反向由 <code>plan.py</code> 按块安排投影重算、CE 梯度、dX，<code>hyper_mega_lm_head.cpp</code> 在最后一块计算完整 dW。</p>
+<p>单卡只求 dX 时，原生与融合反向为 16.353 / 29.699 ms。只求 dW 时为 18.352 / 28.475 ms。两者都慢，说明只调 dW 不能消除全部差距。独立测试中，单卡原生投影为 12.624 ms，HyperMulticore 分块投影为 13.552 ms，与反向差距量级相近。由此优先验证两路共有的投影重算及块间等待。以上为隔离测量，尚未从 Megakernel 内直接测出各阶段耗时。</p>
+<p><strong>TP2 零误差还有前向成本。</strong> 相对默认路径，复算总耗时多 8.671 ms。rank 0 的一次 Trace 中，新增 8 个 MatMulV3 合计约 6.424 ms。单纯合并其余向量操作仍会保留这些矩阵乘法。原生与融合的 dX 归约在本次 rank 0 Trace 中均约 0.88 ms。不同 rank 的等待有波动，单次 HCCL 事件时长不等于纯传输耗时。</p>
+<p><strong>Launch 需要分 rank 看。</strong> 原生 TP2 的 4096 个目标均在 rank 0。HyperParallel 在 <code>in_vocab_mask.any()</code> 为真时才执行目标列更新，两个 rank 的计算分支不同。融合默认两卡均为 39 次，复算均为 76 次。TP1 原生使用 Linear 并写入参数梯度，与第 6 步直接矩阵乘和 autograd.grad 的 11 次计数口径有差异。</p>
+<h5>四、分块诊断</h5>
+<p>每组预热 4 次，另测 10 次分段和 15 次总耗时。下表是独立扫描的总 P50，不与其他卡上的原生结果交叉计算加速比。块长 4096 覆盖完整序列，仅用于观察减少块间依赖的上限。</p>
+<div class="grid"><table><thead><tr><th>块长</th><th>块数</th><th>TP1 融合<br>ms</th><th>TP2 默认<br>ms</th><th>TP2 复算<br>ms</th><th>TP2 复算峰值增量<br>MiB / 卡</th></tr></thead><tbody>
+<tr><td>256</td><td>16</td><td>66.738</td><td>37.282</td><td>45.308</td><td>1194.91</td></tr>
+<tr><td>512</td><td>8</td><td>57.461</td><td>31.520</td><td>40.025</td><td>1194.91</td></tr>
+<tr><td><strong>1024</strong></td><td>4</td><td>55.455</td><td>29.657</td><td>38.260</td><td>1194.91</td></tr>
+<tr><td>2048</td><td>2</td><td>54.539</td><td>29.010</td><td>37.588</td><td>1533.97</td></tr>
+<tr><td>4096</td><td>1</td><td>54.289</td><td>28.660</td><td>37.244</td><td>2036.98</td></tr>
+</tbody></table></div><p><strong>首选验证块长 1024。</strong> 相对同组 512，三条路径分别节省 2.006、1.864 和 1.765 ms，TP2 复算峰值增量基本不变。增大到 2048 后，复算再省约 0.67 ms，但峰值增加约 339 MiB。TP1 扫描的 dX、dW 均逐位一致。TP2 复算在 256、1024、2048、4096 下另行对照原生标量 loss、dX、dW 与原生公式的逐 token loss，差异均为零。512 的逐位验证见第 2.20 节。结果不外推至其他模型规模。</p><p>补测精度时组合脚本未完成逐 token 阶段，已单独重跑。分别以 <code>strict.exit</code> 与 <code>tokens.exit</code> 为准，均为 0。</p><h5>五、按优先级安排优化实验</h5>
+<div class="grid"><table><thead><tr><th>顺序</th><th>候选方案</th><th>如何判断是否保留</th></tr></thead><tbody>
+<tr><td>1　分块与同步</td><td>先在相同物理卡对照 512 和 1024。记录投影、CE、dX、dW 的执行与等待时间。验证在需要完整 dW 时，能否复用已有 dlogits 存储的独立切片，让下一块投影与当前 CE 重叠。</td><td>核对事件依赖、尾块、输入只求一路梯度及峰值。优先保留逐位一致且 P50/P95 稳定改善的配置。</td></tr>
+<tr><td>2　反向投影</td><td>先以不增加跨阶段驻留为约束，测算投影与 CE 流水可覆盖的时间。另设诊断对照，保存 BF16 logits 并在反向复用，估计完全去掉重算的收益上限。</td><td>完整缓存每卡新增跨阶段驻留约 1010 / 505 MiB（TP1 / TP2）。此对照偏离避免完整 logits 驻留的设计目标，不作为默认实现。单独测量前向结束驻留与全程峰值。</td></tr>
+<tr><td>3　TP2 精度复算</td><td>先消除首轮计算后被丢弃的局部指数和，再评估按全局最大值融合复算投影、转换、减法、Exp 与 ReduceSum。保留原生归约顺序，整批通信次数不增加。</td><td>核对全部 token 与梯度，计数复算 Launch 是否仍随块数增长。若要直接取消第二次投影，先明确全局最大值返回前需保存多少 logits 或增加多少通信。</td></tr>
+<tr><td>4　通信和外部提交</td><td>多轮采集各 rank 的到达时间和 dX 归约等待，再评估异步归约或与 dW 重叠。最后合并标签映射、统计量整理等小算子。</td><td>同时测总耗时与通信重叠，避免只根据 Launch 数下降判定提速。检查通信顺序和 dX 不重复归约。</td></tr>
+</tbody></table></div>
+<details><summary>配置、采样方法与实验记录</summary>
+<p>H5120 原始 <code>lmhead.pt</code> 已校验。T=4096，V=129280，BF16 权重，FP32 CE，mean 归约，上游梯度 8192。TP1 原生采用 CE，融合采用外部 NLL 归约。TP2 采用 HyperParallel 分片 CE 或融合逐 token loss 求和后除以有效 token 数。表中基准块长 512。两轮按正、逆序分别预热 5 次，每轮分段 10 次、整体 20 次，分段额外同步。整体 40 次首尾同步计时，按次取各 rank 最大值后取中位数与最近秩 P95。前反向分段的中位数不可直接相加。峰值增量从清空梯度后的已分配显存起算。</p>
+<p>主计时 TP1 卡 0，TP2 卡 3、5。诊断 TP1 卡 4，TP2 卡 4、5。Level1 Trace 单独运行一次，TP1 卡 4，TP2 卡 0、4，按完整 AscendCL@aclrtLaunchKernel 前缀事件计数，排除测量 barrier。结果限于 LMHead 回放，未测整模型加速。</p>
+<pre>/data/wrk/ai_runs/lmhead-8-ea9c693/
+run.sh · bench.py · analysis.py · analysis.log · run.exit
+iso.sh · isolate.py · isoread.py · isoread.log · iso.exit
+原始记录包括 tp*_r*_*.json、iso*.json、trace_view.json、kernel_details.csv</pre></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -766,6 +809,7 @@ strict.run · single.run · tokens.retry · replay.repeat 及对应 .rc</pre></d
 <tr><td>2026-12-24 10:11</td><td>新 A5 环境配置。Ascend950 wheel 已编译并安装，20 项调度单测通过。</td><td>核对卡状态并恢复 H5120 样本。</td></tr>
 <tr><td>2026-12-23 16:14</td><td><a href="#dw-parity">6.7 本地实现</a>，补充逐位梯度检查。</td><td>在 A5 对照 dW 归约顺序并测量显存。</td></tr>
 <tr><td>2026-12-24 16:41</td><td>第 7 步本地提交 <code>ea9c693</code>。用枚举标明 Tiling 输入及属性顺序，统一 CE 标签判断，补测非法标签。A5 卡 4、5 全量构建后 25 项回归通过，5 条警告。</td><td>H5120 单卡和双卡复算路径逐位一致，双卡默认梯度差异保持不变。验证记录见 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/review/verify.log</code>。</td></tr>
+<tr><td>2026-12-24 17:19</td><td>完成<a href="#perf-start">第 8 步调优前性能分析</a>，对照原生、融合及精度复算路径。</td><td>优先验证块长 1024 和反向重算开销，未改变产品配置。</td></tr>
 </tbody></table></div>
 <!-- 新日期在日志表格中追加一行。 -->
 <footer><span>HyperMulticore / MegaLMHead</span><a href="#overview">回到顶部 ↑</a></footer>
