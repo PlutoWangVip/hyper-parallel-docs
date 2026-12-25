@@ -153,7 +153,7 @@ main td{overflow-wrap:anywhere}
 <tr><td>5</td><td><a href="#projection-grad">计算 dX、累加 dW</a></td><td>已完成</td><td>本地提交 <code>5c54da8</code></td></tr>
 <tr><td>6</td><td><a href="#precision-cost">精度优化</a></td><td>已完成</td><td>单卡样本逐位一致，资源成本和兼容性已验证。本地提交 <code>fd3077e</code></td></tr>
 <tr><td>7</td><td><a href="#tp2-check">词表并行</a></td><td>已实测</td><td>验证 TP2 的 CE 归约、dX 通信及各卡 dW 分片。</td></tr>
-<tr><td>8</td><td><a href="#pipeline8">性能调优</a></td><td>已验证至 <a href="#sum88">8.8</a></td><td>定位单卡耗时回退，测量 TP2 通信和精度代价，优化分块与同步，逐项回归精度。</td></tr>
+<tr><td>8</td><td><a href="#pipeline8">性能调优</a></td><td>已完成 <a href="#params89">8.9 配置选择</a></td><td>定位单卡耗时回退，测量 TP2 通信和精度代价，优化分块与同步，逐项回归精度。</td></tr>
 <tr><td>9</td><td><a href="#results">正式 Benchmark</a></td><td>待开始</td><td>按 H=5120 基线对比 TP1、TP2 耗时、峰值显存和 Kernel Launch。</td></tr>
 <tr><td>10</td><td><a href="#files">HyperParallel 接入</a></td><td>待开始</td><td>接入 DeepSeek V4.1，核对首步更新和多步训练结果。</td></tr>
 <tr><td>11</td><td><a href="#acceptance">最终验收</a></td><td>待开始</td><td>复测正确性与性能，完成临时接口清理和评审报告。</td></tr>
@@ -880,6 +880,44 @@ build.log · package88.log · final88/dist/ · validate88.sh · run88.sh · run.
 suite.log · single.log · strict.log · tokens.log · compare88.log
 all88.py · perf1024/all88.log · perf2048/all88.log · launch/counts.log · overlap88.log</pre>
 <p>初始汇总遗漏新增模式，已用 all88.py 从原始 JSON 补算并更新复测入口。设备重叠统计逐条检查 3 个 MatMul 和 12 个向量任务。构建与回归退出码均为 0。</p></details>
+<h4 id="params89">2.30　8.9 参数调优与配置收敛</h4>
+<p>更新于 2026-12-25 14:30　基于 acb52f0，Ascend 950，H5120 真实模型样本，4096 个 token，词表 129280。配置收敛指为正式 Benchmark 选定主测参数、对照组和适用条件，避免在不同结果中分别挑选最优参数。以下推荐只针对这组样本。</p>
+<h5>正式测试的主配置与对照</h5>
+<div class="grid"><table><thead><tr><th>用途</th><th>chunk_size</th><th>cache_last_chunk</th><th>recompute_vocab_sum</th><th>overlap_dx</th></tr></thead><tbody>
+<tr><td>TP1 主测</td><td>2048</td><td>True</td><td>False</td><td>False</td></tr>
+<tr><td>TP2 主测</td><td>2048</td><td>True</td><td>True</td><td>True</td></tr>
+<tr><td>低驻留对照</td><td>2048</td><td>False</td><td>同各自主测</td><td>同各自主测</td></tr>
+</tbody></table></div>
+<p>模型仍显式指定块长。保留现有接口默认值，TP2 验收须显式打开精度复算。关闭反向缓存可在前向结束时释放最后一块 logits。如果单块预算要求更严，可降至 1024。dX 重叠仅在两项梯度都需要时生效，代价是每卡多一次独立 dW MatMul。TP2 关闭精度复算时的梯度差异见 2.27。</p>
+<h5>分块与尾块缓存</h5>
+<p>初筛使用原 CE 反向分段 8192 和轮询 10 / 30 µs。每组两轮正反序，每轮预热 5 次，整体计时 20 次。双卡逐次取两卡较慢值。每个单元格依次列出前反向总 P50（ms）与每卡峰值增量（MiB）。</p>
+<div class="grid"><table><thead><tr><th>块长</th><th>TP1 关闭缓存</th><th>TP1 开启缓存</th><th>TP2 关闭缓存</th><th>TP2 开启缓存</th></tr></thead><tbody>
+<tr><td>256</td><td>61.530 / 2336.57</td><td>60.717 / 2399.69</td><td>37.956 / 1176.32</td><td>37.537 / 1207.88</td></tr>
+<tr><td>512</td><td>54.659 / 2336.57</td><td>53.056 / 2462.82</td><td>34.416 / 1176.32</td><td>33.600 / 1239.44</td></tr>
+<tr><td>1024</td><td>53.055 / 2336.57</td><td>49.834 / 2589.07</td><td>33.660 / 1176.32</td><td>32.083 / 1302.57</td></tr>
+<tr><td>2048</td><td>52.511 / 2336.57</td><td>47.020 / 2841.57</td><td>31.585 / 1176.32</td><td>28.902 / 1428.82</td></tr>
+<tr><td>4096</td><td>54.103 / 2336.57</td><td>不适用</td><td>29.435 / 1516.11</td><td>不适用</td></tr>
+</tbody></table></div>
+<p>4096 为单块对照，在块内完整生成本卡 logits，不能启用跨阶段缓存。2048 加缓存使 TP1、TP2 相对关闭缓存分别多驻留 505、252.5 MiB。TP2 同块长加缓存时，开启 dX 通信重叠使 P50 从 29.848 降至 28.902 ms。</p>
+<h5>轮询周期交叉验证</h5>
+<p>初筛 Cube / Vector 周期 50 / 150、10 / 30、2 / 6、10 / 6、2 / 30 µs。对 10 / 30 与 10 / 6 两组加做六轮正反序复测，每组 120 次。在 2048 加缓存时，TP1 的 P50 从 46.9645 变为 46.9781 ms，TP2 从 28.8130 变为 28.8026 ms。维持 10 / 30 µs。该轮原生 AC 分别为 46.2471 和 28.1090 ms。</p>
+<h5>CE 反向分段选择</h5>
+<p>同一组卡分时运行两个构建。仅将 <code>lm_head_ce.h</code> 的 <code>TILE</code> 从 8192 改为 16384，表示每次处理的词表列数，与 token 块长独立。三个局部缓冲区共需 80 → 160 KiB UB。每行 TP1 循环次数从 16 降到 8，TP2 从 8 降到 4。前向 CE 分段及 Split-K 保持现有匹配原生归约和舍入的逻辑。</p>
+<div class="grid"><table><thead><tr><th>配置</th><th>8192 P50 / P95（ms）</th><th>16384 P50 / P95（ms）</th><th>结论</th></tr></thead><tbody>
+<tr><td>TP1 · 2048</td><td>46.9645 / 47.0880</td><td>46.8309 / 47.0061</td><td>P50 下降 0.28%</td></tr>
+<tr><td>TP2 · 2048</td><td>28.8130 / 28.8675</td><td>28.7700 / 28.8224</td><td>P50 下降 0.15%</td></tr>
+<tr><td>TP1 · 1024</td><td>49.8524 / 49.9569</td><td>49.9107 / 50.0125</td><td>P50 增加 0.0583 ms</td></tr>
+<tr><td>TP2 · 1024</td><td>31.9510 / 32.0714</td><td>31.9933 / 32.0807</td><td>P50 增加 0.0423 ms</td></tr>
+</tbody></table></div>
+<p>表中均开启缓存，轮询为 10 / 30 µs，每项 120 次。选择主测块长 2048 下初筛和复测均改善的 16384。收益较小，1024 的复测出现回退，不外推到其他规模。16384 下将轮询改为 10 / 6 µs 时，TP2 主测 P50 为 28.7624 ms，但 P95 升到 28.9039 ms，继续保留 10 / 30 µs。</p>
+<p><strong>与原生 AC 对比</strong>　16384 复测原生 TP1、TP2 分别为 46.2663、28.0786 ms，融合主测仍慢 1.22%、2.46%。40 次计时记录的每卡峰值增量分别从 6076.00、4562.08 降至 2841.57、1428.82 MiB。需要低驻留时关掉反向缓存，峰值增量为 2336.57、1176.32 MiB。上述数据用于选参，正式 Benchmark 另行复测。</p>
+<p><strong>验证范围</strong>　TP1 使用卡 4，TP2 使用卡 4、5。两个构建各验证 13 组 TP1 和 15 组 TP2 融合配置，逐 token loss、标量 loss、dX、本卡 dW 均与同配置原生对照逐位一致。16384 独立构建回归 30 项通过，5 条警告。未进行参数更新和整模训练。</p>
+<details><summary>实验归档与复测依据</summary><pre>/data/wrk/ai_runs/lmhead-7-fd3077e/
+opt89base/（8192） · opt89/（16384）
+sweep.py · sweep.sh · summary.log · tp1.log · tp2.log
+confirm.sh · confirm/summary.log · confirm.exit
+opt89/build.log · opt89/suite.log · tile89.sha</pre>
+<p>两个构建使用相同计时脚本。16384 文件与本地修改的 SHA256 一致。构建、回归和两轮调优脚本均以 0 退出。</p></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -946,6 +984,7 @@ all88.py · perf1024/all88.log · perf2048/all88.log · launch/counts.log · ove
 <tr><td>2026-12-24 16:41</td><td>第 7 步本地提交 <code>ea9c693</code>。用枚举标明 Tiling 输入及属性顺序，统一 CE 标签判断，补测非法标签。A5 卡 4、5 全量构建后 25 项回归通过，5 条警告。</td><td>H5120 单卡和双卡复算路径逐位一致，双卡默认梯度差异保持不变。验证记录见 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/review/verify.log</code>。</td></tr>
 <tr><td>2026-12-24 17:19</td><td>完成<a href="#perf-start">第 8 步调优前性能分析</a>，对照原生、融合及精度复算路径。</td><td>优先验证块长 1024 和反向重算开销，未改变产品配置。</td></tr>
 <tr><td>2026-12-25 09:36</td><td><a href="#tp86">8.5、8.6 双卡优化</a>，记录精度复算、通信重叠及两卡 Launch。</td><td>继续跟踪精度路径与原生差距。</td></tr>
+<tr><td>2026-12-25 14:30</td><td><a href="#params89">8.9 参数调优</a>，完成 H5120 分块、缓存、通信重叠、轮询和 CE 反向分段对照。</td><td>按固定配置准备第 9 步正式 Benchmark。</td></tr>
 <tr><td>2026-12-25 12:01</td><td><a href="#sum88">8.8 TP2 精度复算</a>，记录双流复算、同轮耗时与逐位对照。</td><td>继续跟踪精度路径与原生差距。</td></tr>
 <tr><td>2026-12-25 11:06</td><td><a href="#dx87">8.7 dX 与 dW 重叠</a>，完成双卡同轮耗时、精度与 Trace 验证。</td><td>继续跟踪精度路径与原生差距。</td></tr>
 <tr><td>2026-12-24 21:36</td><td><a href="#tail84">8.4 反向尾块复用</a>，完成 H5120 双块长精度、耗时、峰值和 Launch 对照。</td><td>保留默认重算，按显存预算选择是否缓存。</td></tr>
