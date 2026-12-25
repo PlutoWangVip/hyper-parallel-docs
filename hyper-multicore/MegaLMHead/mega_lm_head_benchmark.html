@@ -953,6 +953,11 @@ opt89/build.log · opt89/suite.log · tile89.sha</pre>
 <p>更新于 2026-12-25 16:21　<a href="mega_lm_head_training_memory_h5120.html">整模训练对照与交互式显存时间线</a>，支持按步、rank 查看和导出 992 条阶段记录。</p>
 <p>卡 6、7 常规复测各 8 步。峰值 35538.23 → 34461.76 MiB（降低 3.03%），稳态中位数 4.249 → 4.259 秒（增加 0.24%）。两组 loss、梯度范数以及第 1、2、8 步的 LMHead 权重分片摘要一致。首步学习率为 0，第 2 步确认权重更新。</p>
 <p>独立显存采集显示，两组最高点都在主干反向。LMHead 和 CE 局部增量中位数减少 3234.43 MiB，进入主干反向时的配对差值中位数为 1008.65 MiB。原生首个微批次的 1010 MiB logits 在第 8 步结束时仍存活，待排查首次 forward 调用帧的持有者。</p>
+<h4 id="logitsOwner">2.34　原生首份 logits 驻留归因</h4>
+<p>更新于 2026-12-25 16:38　原生双卡训练复现。当前环境中 TorchAir 查询 protobuf 包元数据失败，torch_npu 缓存导入异常，异常的 traceback 持有首个微批次的调用帧。该帧在稍后执行输出投影时又保存了 1010 MiB 的 BF16 logits。此次只诊断，未调整依赖或产品实现。</p>
+<p>触发点为 HyperParallel 的 sparse_flash_mla.py 中 _load_attention_ops 首次导入 cann_ops_transformer。导入图转换模块时触发 TorchAir 延迟加载。torch_npu/dynamo/torchair/_ge_concrete_graph/ge_ir_pb2.py 第 6 行触发 PackageNotFoundError。torch_npu/dynamo/__init__.py 第 123 行保存异常，第 104、42 行再次抛出，代理通过 sys.modules 持续可达。沿 traceback 和 f_back 在 rank 0 找到 40 条路径，均指向首次输出的同一个张量对象。后续微批复用已加载的算子，无需重复导入。</p>
+<p>独立进程仅加载 torch 和 torch_npu，未加载模型、HyperParallel、HyperMulticore 或 cann_ops_transformer。两次触发 TorchAir 导入失败后创建的普通对象，在函数返回和垃圾回收后均存活。说明该机制不依赖 LMHead 实现。原生环境消除异常后的整模峰值收益仍待验证。</p>
+<p>证据存于 /data/wrk/ai_runs/hp10-0201f66/ 下的 root-n/refs.txt、root-2/refs.txt、root-3/trace.txt 和 isolate.log。环境为 torch 2.9.0+cpu、torch_npu 2.9.0.post9、Transformers 5.19.0、CANN 9.2.0。</p>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -1019,6 +1024,7 @@ opt89/build.log · opt89/suite.log · tile89.sha</pre>
 <tr><td>2026-12-24 16:41</td><td>第 7 步本地提交 <code>ea9c693</code>。用枚举标明 Tiling 输入及属性顺序，统一 CE 标签判断，补测非法标签。A5 卡 4、5 全量构建后 25 项回归通过，5 条警告。</td><td>H5120 单卡和双卡复算路径逐位一致，双卡默认梯度差异保持不变。验证记录见 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/review/verify.log</code>。</td></tr>
 <tr><td>2026-12-24 17:19</td><td>完成<a href="#perf-start">第 8 步调优前性能分析</a>，对照原生、融合及精度复算路径。</td><td>优先验证块长 1024 和反向重算开销，未改变产品配置。</td></tr>
 <tr><td>2026-12-25 09:36</td><td><a href="#tp86">8.5、8.6 双卡优化</a>，记录精度复算、通信重叠及两卡 Launch。</td><td>继续跟踪精度路径与原生差距。</td></tr>
+<tr><td>2026-12-25 16:38</td><td><a href="#logitsOwner">首份 logits 驻留归因</a>，确认 TorchAir 导入异常引用链。</td><td>仅诊断，未修复。</td></tr>
 <tr><td>2026-12-25 16:21</td><td><a href="#model10b">同卡复测</a>与阶段显存采集完成。</td><td>跟踪原生首个微批次 logits 驻留。</td></tr>
 <tr><td>2026-12-25 15:26</td><td><a href="#model10">第 10 步整模训练</a>，完成融合组和历史基线的 8 步对比。</td><td>同卡复测并核对实际权重更新。</td></tr>
 <tr><td>2026-12-25 14:55</td><td><a href="#formal9">第 9 步正式 Benchmark</a>，完成 TP1、TP2 主测和复测。</td><td>后续验证整模训练，跟踪 TP1 长尾。</td></tr>
