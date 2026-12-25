@@ -155,7 +155,7 @@ main td{overflow-wrap:anywhere}
 <tr><td>7</td><td><a href="#tp2-check">词表并行</a></td><td>已实测</td><td>验证 TP2 的 CE 归约、dX 通信及各卡 dW 分片。</td></tr>
 <tr><td>8</td><td><a href="#pipeline8">性能调优</a></td><td>已完成 <a href="#params89">8.9 配置选择</a></td><td>定位单卡耗时回退，测量 TP2 通信和精度代价，优化分块与同步，逐项回归精度。</td></tr>
 <tr><td>9</td><td><a href="mega_lm_head_formal_benchmark_h5120.html">正式 Benchmark</a></td><td>已完成算子回放</td><td>按 H=5120 基线对比 TP1、TP2 耗时、峰值显存和 Kernel Launch。</td></tr>
-<tr><td>10</td><td><a href="#files">HyperParallel 接入</a></td><td>待开始</td><td>接入 DeepSeek V4.1，核对首步更新和多步训练结果。</td></tr>
+<tr><td>10</td><td><a href="#model10">HyperParallel 接入</a></td><td>8 步已跑通，待同卡复测</td><td>接入 DeepSeek V4.1，核对首步更新和多步训练结果。</td></tr>
 <tr><td>11</td><td><a href="#acceptance">最终验收</a></td><td>待开始</td><td>复测正确性与性能，完成临时接口清理和评审报告。</td></tr>
 </tbody></table></div>
 <div class="hint"><strong>第 6 步完成条件</strong>　在相同输入和归约方式下，用正式融合路径逐位核对 H=5120 样本的逐 token loss、标量 loss、dX 和 dW，四项差异数均须为零。同步报告耗时、峰值显存、跨阶段驻留量和 Kernel Launch。优先验证无额外成本的改法。有明显代价时，单独评估可选精度模式。若无法兼顾，需说明原因并评审后再进入词表并行。</div>
@@ -922,6 +922,33 @@ opt89/build.log · opt89/suite.log · tile89.sha</pre>
 <p>更新于 2026-12-25 14:55　基于 0201f66，按 8.9 推荐配置完成 H5120 算子级回放。详见<a href="mega_lm_head_formal_benchmark_h5120.html">正式 Benchmark 报告</a>，含复测、独立 Trace 和原始计时数据。</p>
 <p>与同一 TP 规模的原生 AC 相比，TP1、TP2 每卡峰值显存增量分别降低 53.23%、68.68%，前反向总耗时 P50 分别增加 1.23%、1.92%。TP1 主测第 3 轮出现 8 个慢样本，复测未复现，原因待查。</p>
 <p>推荐配置的逐 token loss、标量 loss、dX、dW 和模拟单步 SGD 更新结果均与对照一致。整模训练和实际优化器更新留待后续验证。</p>
+<h4 id="model10">2.32　第 10 步　HyperParallel 整模训练</h4>
+<p>更新于 2026-12-25 15:26　Ascend 950，融合组卡 0、1。原生组采用 12 月 18 日 H5120 存档，跨时段比较。HyperParallel 1cf46869 加本地适配器，HyperMulticore 0201f66。沿用 H5120 裁剪版 DeepSeek V4.1，4 层、8 个路由专家，词表 129280，序列 4096，DP2（FSDP）、EP2、TP1、PP1。种子 42，确定性训练，每步 8 条序列，每卡累积 4 个微批。两组均按相同配置初始化，运行 8 步，启用实际 Sinkhorn 优化器。</p>
+<p>原生组保留 lm_head 选择性重计算。融合组从该列表移除 lm_head，使用内置投影重算和末块缓存，其他层重算不变。通过已有的 Chunk Loss 协议传入对齐标签，保留原 Linear 权重及 FSDP 钩子。普通 logits 调用仍走原路径。</p>
+<pre>loss_fn:
+  _target_: hyper_parallel.models.deepseek_v41.adapter.chunk_loss.DeepseekV41MegaLMHeadLoss
+  chunk_size: 2048</pre>
+<table><thead><tr><th>指标</th><th>原生</th><th>MegaLMHead</th><th>变化</th></tr></thead><tbody>
+<tr><td>第 3～7 步中位数（秒）</td><td>4.240</td><td>4.267</td><td>+0.63%</td></tr>
+<tr><td>第 3～7 步均值（秒）</td><td>4.228</td><td>4.294</td><td>+1.57%</td></tr>
+<tr><td>8 步每卡最大峰值（MiB）</td><td>35538.436</td><td>34529.324</td><td>-2.84%</td></tr>
+<tr><td>第 3～7 步每卡最大峰值（MiB）</td><td>35473.481</td><td>34464.009</td><td>-2.85%</td></tr>
+</tbody></table>
+<p>两张卡分别记录同步后的 train_step 耗时和每步重置后的 max_memory_allocated，逐步取两卡最大值。峰值包括训练常驻张量，不能直接套用算子级显存降幅。第 1、2 步和末步保留原始数据，不计入稳态耗时。单轮短测仅报告观测差异。</p>
+<p>两组 8 步、两个 rank 的 loss 和梯度范数完全一致。融合组初始与第 1 步的 LMHead 权重分片 SHA256 一致，第 8 步两卡的分片均已改变。历史组未记录权重摘要，无法比较两组的实际更新是否逐元素一致。这里只验证 LMHead 权重和全局梯度范数，未逐元素检查所有层的梯度或优化器状态。</p>
+<details open><summary>逐步结果　耗时和显存按原生 / 融合排列</summary>
+<table><thead><tr><th>步</th><th>Loss</th><th>梯度范数</th><th>秒</th><th>MiB</th></tr></thead><tbody>
+<tr><td>1</td><td>12.987434148788452</td><td>76.88965606689453</td><td>6.967 / 196.502</td><td>28655.24 / 28277.40</td></tr>
+<tr><td>2</td><td>12.958547592163086</td><td>73.00550842285156</td><td>4.264 / 4.278</td><td>35538.44 / 34529.32</td></tr>
+<tr><td>3</td><td>8.029828071594238</td><td>77.49906921386719</td><td>4.206 / 4.224</td><td>35381.50 / 34372.59</td></tr>
+<tr><td>4</td><td>4.704623460769653</td><td>80.64947509765625</td><td>4.245 / 4.267</td><td>35372.47 / 34367.42</td></tr>
+<tr><td>5</td><td>1.763732761144638</td><td>44.455238342285156</td><td>4.253 / 4.288</td><td>34737.85 / 34306.25</td></tr>
+<tr><td>6</td><td>0.7327608019113541</td><td>25.34435272216797</td><td>4.196 / 4.209</td><td>35376.77 / 34369.96</td></tr>
+<tr><td>7</td><td>1.0990265607833862</td><td>25.61590003967285</td><td>4.240 / 4.484</td><td>35473.48 / 34464.01</td></tr>
+<tr><td>8</td><td>0.8206629306077957</td><td>18.505109786987305</td><td>5.392 / 4.369</td><td>34850.99 / 34213.47</td></tr>
+</tbody></table></details>
+<p>实验归档 <code>/data/wrk/ai_runs/hp10-0201f66</code>。融合组见 b-f，原生组见 <code>/data/wrk/hp-dsv41/bench/h5120/runs/20261218-154416-model-2</code>。融合首步触发扩展编译，耗时 196.50 秒，原生末步含样本采集。两者均不参与稳态耗时统计。原生和融合运行时段、卡负载不同，尚不能归因耗时差异。适配器单测 4 项通过。此项验证范围为 TP1 裁剪模型，词表并行 TP2 仅有第 9 步算子级证据。</p>
+<p>同卡复测待完成。原生组启动前发现有其他作业，后续 80 次检查均不足两张空闲卡。保留 pair.sh 用于复测第 1、2、8 步的权重分片及两组相同卡号下的耗时。</p>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -988,6 +1015,7 @@ opt89/build.log · opt89/suite.log · tile89.sha</pre>
 <tr><td>2026-12-24 16:41</td><td>第 7 步本地提交 <code>ea9c693</code>。用枚举标明 Tiling 输入及属性顺序，统一 CE 标签判断，补测非法标签。A5 卡 4、5 全量构建后 25 项回归通过，5 条警告。</td><td>H5120 单卡和双卡复算路径逐位一致，双卡默认梯度差异保持不变。验证记录见 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/review/verify.log</code>。</td></tr>
 <tr><td>2026-12-24 17:19</td><td>完成<a href="#perf-start">第 8 步调优前性能分析</a>，对照原生、融合及精度复算路径。</td><td>优先验证块长 1024 和反向重算开销，未改变产品配置。</td></tr>
 <tr><td>2026-12-25 09:36</td><td><a href="#tp86">8.5、8.6 双卡优化</a>，记录精度复算、通信重叠及两卡 Launch。</td><td>继续跟踪精度路径与原生差距。</td></tr>
+<tr><td>2026-12-25 15:26</td><td><a href="#model10">第 10 步整模训练</a>，完成融合组和历史基线的 8 步对比。</td><td>同卡复测并核对实际权重更新。</td></tr>
 <tr><td>2026-12-25 14:55</td><td><a href="#formal9">第 9 步正式 Benchmark</a>，完成 TP1、TP2 主测和复测。</td><td>后续验证整模训练，跟踪 TP1 长尾。</td></tr>
 <tr><td>2026-12-25 14:30</td><td><a href="#params89">8.9 参数调优</a>，完成 H5120 分块、缓存、通信重叠、轮询和 CE 反向分段对照。</td><td>按固定配置准备第 9 步正式 Benchmark。</td></tr>
 <tr><td>2026-12-25 12:01</td><td><a href="#sum88">8.8 TP2 精度复算</a>，记录双流复算、同轮耗时与逐位对照。</td><td>继续跟踪精度路径与原生差距。</td></tr>
