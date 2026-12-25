@@ -817,6 +817,25 @@ validate84.sh · validate84.log · suite.log · single.log · tp1_2048.log
 strict.log · tokens.log · tp2.log · parity84.sh · parity84.log
 perf1024/ · perf2048/ · launch1024/counts.log · traces/backward.json</pre>
 <p>首次编译因 Host Tiling 变量重名失败，修正后完整构建成功。样本和 12 个改动文件均已校验 SHA256。结果仅覆盖本次样本，不含模型训练或参数更新。</p></details>
+<h4 id="tp86">2.27　8.5 精度复算与 8.6 通信及外部提交</h4>
+<p>更新于 2026-12-25 09:36　H5120 样本，4096 个 token，TP2 每卡词表 64640。复用 8.4 已编译 wheel，只更新 Python 和测试文件。</p>
+<p><strong>8.5（a6009de）</strong>　全局 MAX 返回后，先使用前向最后一块 BF16 logits 求指数和，再投影其他块。仅对多块等长且块长为 2 的幂的输入使用此优化。FP32 减法和指数计算复用一块工作区，归约结果直接写回原统计量。不启用反向缓存时，尾块算完即释放。块长 1024 下，精度路径外部 MatMul 从 4 次降到 3 次。</p>
+<p><strong>8.6</strong>　精度路径直接在本地最大值上做 MAX。可复用尾块时，异步提交 MAX 后执行 BF16 到 FP32 转换。两条路径均在异步 SUM 期间计算忽略标签掩码，消费结果前等待通信完成。简化标签映射，保留越界和忽略标签语义。dX 仍在反向结束后求和。</p>
+<div class="grid"><table><thead><tr><th>块长</th><th>TP2 路径</th><th>反向缓存</th><th>8.4 P50（ms）</th><th>8.5 P50（ms）</th><th>8.6 P50（ms）</th><th>8.6 每卡峰值增量（MiB）</th></tr></thead><tbody>
+<tr><td>1024</td><td>精度复算</td><td>关</td><td>36.693</td><td>35.028</td><td>34.957</td><td>1192.33</td></tr>
+<tr><td>1024</td><td>精度复算</td><td>开</td><td>35.104</td><td>33.429</td><td>33.368</td><td>1318.58</td></tr>
+<tr><td>2048</td><td>精度复算</td><td>关</td><td>36.118</td><td>32.884</td><td>32.840</td><td>1192.33</td></tr>
+<tr><td>2048</td><td>精度复算</td><td>开</td><td>33.398</td><td>30.178</td><td>30.117</td><td>1444.83</td></tr>
+<tr><td>1024</td><td>默认</td><td>关</td><td>27.945</td><td>27.935</td><td>27.887</td><td>1192.33</td></tr>
+<tr><td>2048</td><td>默认</td><td>开</td><td>24.855</td><td>24.826</td><td>24.785</td><td>1444.83</td></tr>
+</tbody></table></div>
+<p>沿用 2.26 的 40 次连续计时口径。8.5 块长 2048 使用 2、5 号卡，其他计时使用 4、5 号卡。每一步独立采集，不能将微小差值全部归因于异步通信。主要收益来自 8.5 少算一次投影。2048 精度复算开启反向缓存时，峰值增量从 1783.64 降到 1444.83 MiB，耗时仍比同轮原生 AC（28.169 ms）高 6.9%。</p>
+<p><strong>Launch 与通信</strong>　块长 1024，精度复算每卡 Launch 从 8.4 的 56 次降至 8.5 的 55 次，8.6 的 rank 0、1 分别为 48、54 次。默认路径从 39、39 次降至 32、38 次。rank 0 无需转换词表起始偏移。每卡仍有 2 次 HyperMegaLmHead 和 3 次 AllReduce。</p>
+<p>精度复算关闭反向缓存时，8.6 单次 Trace 的两卡 MAX 分别与 Cast 重叠 18.879、16.756 µs，SUM 与掩码计算重叠 2.033、2.117 µs；8.5 两项均为 0。8.5 的 rank 1 在该次 MAX 上耗时 670.526 µs，rank 0 为 11.191 µs，单次 Trace 可能包含等卡时间。8.6 反向 dX 归约仍耗时 882.089、892.603 µs，尚未与梯度计算重叠。</p>
+<p><strong>精度与回归</strong>　两次各 30 项通过，5 条警告。256、511、512、1024、2048 块长下，精度路径与原生 TP2 的逐 token loss、标量 loss、dX 和 dW 逐位一致。1024、2048 的两条路径均通过反向缓存开关对照。默认路径相对原生的梯度位差仍存在。结论只覆盖 H5120 算子回放。</p>
+<details><summary>旧 A5 实验归档</summary><pre>/data/wrk/ai_runs/lmhead-7-fd3077e/{opt85,opt86}/
+run.sh · run.log · run.exit · suite.log · strict.log · tokens.log · tp2.log · parity.log
+perf1024/ · perf2048/ · launch/counts.log · opt86 下的 overlap.py 和 overlap.log</pre></details>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -882,6 +901,7 @@ perf1024/ · perf2048/ · launch1024/counts.log · traces/backward.json</pre>
 <tr><td>2026-12-23 16:14</td><td><a href="#dw-parity">6.7 本地实现</a>，补充逐位梯度检查。</td><td>在 A5 对照 dW 归约顺序并测量显存。</td></tr>
 <tr><td>2026-12-24 16:41</td><td>第 7 步本地提交 <code>ea9c693</code>。用枚举标明 Tiling 输入及属性顺序，统一 CE 标签判断，补测非法标签。A5 卡 4、5 全量构建后 25 项回归通过，5 条警告。</td><td>H5120 单卡和双卡复算路径逐位一致，双卡默认梯度差异保持不变。验证记录见 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/review/verify.log</code>。</td></tr>
 <tr><td>2026-12-24 17:19</td><td>完成<a href="#perf-start">第 8 步调优前性能分析</a>，对照原生、融合及精度复算路径。</td><td>优先验证块长 1024 和反向重算开销，未改变产品配置。</td></tr>
+<tr><td>2026-12-25 09:36</td><td><a href="#tp86">8.5、8.6 双卡优化</a>，记录精度复算、通信重叠及两卡 Launch。</td><td>继续跟踪精度路径与原生差距。</td></tr>
 <tr><td>2026-12-24 21:36</td><td><a href="#tail84">8.4 反向尾块复用</a>，完成 H5120 双块长精度、耗时、峰值和 Launch 对照。</td><td>保留默认重算，按显存预算选择是否缓存。</td></tr>
 <tr><td>2026-12-24 20:10</td><td>完成<a href="#pipeline8">反向流水、轮询与分块实测</a>，记录<a href="#recompute8">重算和通信实验</a>。</td><td>保留分块存储限制，继续降低重复投影成本。</td></tr>
 </tbody></table></div>
