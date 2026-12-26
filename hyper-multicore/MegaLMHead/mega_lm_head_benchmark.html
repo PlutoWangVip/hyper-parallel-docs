@@ -961,6 +961,10 @@ opt89/build.log · opt89/suite.log · tile89.sha</pre>
 <h4 id="pb10">2.35　补齐 protobuf 后同卡复测</h4>
 <p>更新于 2026-12-25 16:54　<a href="mega_lm_head_training_protobuf_h5120.html">整模复测与显存时间线</a>。使用 /data/wrk 下独立的 protobuf 5.29.5，TorchAir 加载成功。原生首份 logits 在首次反向前释放，64 个微批主干反向结束时的存活次数从 64 降至 0。</p>
 <p>卡 3、6，8 步训练，原生和融合峰值分别 33197.98、33201.75 MiB，稳态耗时中位数分别 4.2402、4.2533 秒。两卡逐步 loss、梯度范数及第 1、2、8 步 LMHead 权重摘要完全一致。局部显存增量降低 53.23%，两组峰值均出现在主干反向，整模未见降峰。此前 3.03% 降幅受环境因素影响，保留作历史记录。</p>
+<h4 id="s8192">2.36　序列长度 8192 整模训练</h4>
+<p>更新于 2026-12-26 10:35　<a href="mega_lm_head_training_s8192_h5120.html">8192 对照与显存时间线</a>。沿用补齐 protobuf 后的 H5120 配置，仅调整 max_seq_len。卡 4、5，原生和融合各跑 8 步时间线与 8 步独立计时。</p>
+<p>原生时间线中 LMHead 与 CE 峰值 38970.84 MiB，主干反向峰值 40912.18 MiB，相差 1941.34 MiB。两组最高点仍在主干反向。融合后局部增量中位数从 12136.00 降至 3883.63 MiB，降低 68.00%。</p>
+<p>常规训练峰值 40999.01 → 40997.63 MiB，稳态耗时中位数 7.6509 → 7.6989 秒。两卡各步 loss、梯度范数和第 1、2、8 步 LMHead 权重分片摘要一致。</p>
 <h2 id="acceptance">3. 最终验收项</h2>
 <p>对照<a href="mega_lm_head_design.html#section-4">设计方案的验收依据</a>，先检查训练正确性，再判断显存和性能收益。单卡样本按第 6 步的零误差要求验收，TP2 和模型训练分别与同配置原生路径比较。</p>
 <div class="grid"><table><thead><tr><th scope="col">验收项</th><th scope="col">评审需要回答的问题</th></tr></thead><tbody>
@@ -1027,6 +1031,7 @@ opt89/build.log · opt89/suite.log · tile89.sha</pre>
 <tr><td>2026-12-24 16:41</td><td>第 7 步本地提交 <code>ea9c693</code>。用枚举标明 Tiling 输入及属性顺序，统一 CE 标签判断，补测非法标签。A5 卡 4、5 全量构建后 25 项回归通过，5 条警告。</td><td>H5120 单卡和双卡复算路径逐位一致，双卡默认梯度差异保持不变。验证记录见 <code>/data/wrk/ai_runs/lmhead-7-fd3077e/review/verify.log</code>。</td></tr>
 <tr><td>2026-12-24 17:19</td><td>完成<a href="#perf-start">第 8 步调优前性能分析</a>，对照原生、融合及精度复算路径。</td><td>优先验证块长 1024 和反向重算开销，未改变产品配置。</td></tr>
 <tr><td>2026-12-25 09:36</td><td><a href="#tp86">8.5、8.6 双卡优化</a>，记录精度复算、通信重叠及两卡 Launch。</td><td>继续跟踪精度路径与原生差距。</td></tr>
+<tr><td>2026-12-26 10:35</td><td><a href="#s8192">8192 序列复测</a>，完成两组训练与时间线。</td><td>LMHead 尚未成为峰值。</td></tr>
 <tr><td>2026-12-25 16:54</td><td><a href="#pb10">protobuf 环境复测</a>，首份 logits 正常释放。</td><td>本轮数据作为消除环境异常后的整模对照。</td></tr>
 <tr><td>2026-12-25 16:38</td><td><a href="#logitsOwner">首份 logits 驻留归因</a>，确认 TorchAir 导入异常引用链。</td><td>仅诊断，未修复。</td></tr>
 <tr><td>2026-12-25 16:21</td><td><a href="#model10b">同卡复测</a>与阶段显存采集完成。</td><td>跟踪原生首个微批次 logits 驻留。</td></tr>
